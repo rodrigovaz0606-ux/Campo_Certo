@@ -131,6 +131,21 @@ CREATE TABLE IF NOT EXISTS lcdpr_settings (
 );
 CREATE TABLE IF NOT EXISTS company_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 `)
+// SPED ICMS/IPI: códigos fixos dos itens (o mesmo item mantém o código mês a mês), dados por fazenda
+// e o saldo credor de ICMS de cada mês, que vira o saldo anterior do mês seguinte.
+db.exec(`
+CREATE TABLE IF NOT EXISTS sped_items (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, item_key TEXT NOT NULL UNIQUE, description TEXT, ncm TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS sped_settings (
+  farm_id INTEGER PRIMARY KEY, data TEXT NOT NULL, updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY(farm_id) REFERENCES farms(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS sped_apuracao (
+  farm_id INTEGER NOT NULL, period TEXT NOT NULL, carry REAL NOT NULL DEFAULT 0, generated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY(farm_id, period), FOREIGN KEY(farm_id) REFERENCES farms(id) ON DELETE CASCADE
+);
+`)
 ensureSefazTables(db)
 
 // Migrações de dados que devem rodar uma única vez por banco.

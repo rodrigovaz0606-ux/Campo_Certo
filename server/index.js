@@ -12,6 +12,7 @@ import { identityRoutes } from './identity.js'
 import { backupRoot, listBackups, runBackup, startBackupSchedule } from './backup.js'
 import { buildLcdpr, mergeSettings, farmLcdpr, defaultAccountant, LCDPR_LAYOUT_VERSION } from './lcdpr.js'
 import { validateLcdpr } from './lcdpr-validator.js'
+import { buildSped, defaultSpedSettings, defaultSpedAccountant, spedVersion } from './sped.js'
 import { readCertificate, sealCertificate, openCertificate, syncProducer, importStored, sefazStatus, UF_CODES } from './sefaz.js'
 import { consultaCadastro } from './cadastro.js'
 import { integrationRoutes } from './integracao.js'
@@ -556,6 +557,73 @@ app.get('/api/lcdpr', (req, res) => {
   // Todo arquivo gerado passa pelo validador do leiaute antes de ser liberado.
   if (!result.errors.length) result.errors.push(...validateLcdpr(result.text).map(problem => `Formato: ${problem}`))
   res.status(result.errors.length ? 422 : 200).json({ ...result, version: LCDPR_LAYOUT_VERSION, text: result.errors.length ? '' : result.text })
+})
+
+// SPED ICMS/IPI mensal: uma escrituração por fazenda (inscrição estadual).
+const previousMonth = month => { const [y, m] = month.split('-').map(Number); return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}` }
+const spedContext = (database, farmId) => {
+  const farm = database.prepare('SELECT * FROM farms WHERE id=?').get(farmId)
+  if (!farm) return null
+  const producer = database.prepare('SELECT * FROM producers WHERE id=?').get(farm.producer_id)
+  const lcdpr = mergeSettings(readJson(database.prepare('SELECT data FROM lcdpr_settings WHERE producer_id=?').get(farm.producer_id)?.data, {}))
+  const saved = readJson(database.prepare('SELECT data FROM sped_settings WHERE farm_id=?').get(farm.id)?.data, {})
+  // Primeira vez: aproveita o nome da fazenda (sem a IE no final) e o telefone/e-mail já usados no LCDPR.
+  const settings = { ...defaultSpedSettings, fantasia: farm.name.replace(/[\s\-–]*\d[\d.\-/]{6,}\s*$/, '').trim(), telefone: lcdpr.telefone, email: lcdpr.email, ...saved }
+  const lcdprAccountant = readJson(database.prepare("SELECT value FROM company_settings WHERE key='lcdpr_accountant'").get()?.value, {})
+  const savedAccountant = readJson(database.prepare("SELECT value FROM company_settings WHERE key='sped_accountant'").get()?.value, null)
+  const accountant = { ...defaultSpedAccountant, ...(savedAccountant || { nome: lcdprAccountant.nome || '', cpf: String(lcdprAccountant.documento || '').replace(/\D/g, '').length === 11 ? lcdprAccountant.documento : '', crc: lcdprAccountant.crc || '', email: lcdprAccountant.email || '', telefone: lcdprAccountant.telefone || '' }) }
+  return { farm, producer, settings, accountant }
+}
+const spedPeriod = month => {
+  const [y, m] = month.split('-').map(Number)
+  return { from: `${month}-01`, to: `${month}-${String(new Date(y, m, 0).getDate()).padStart(2, '0')}` }
+}
+app.get('/api/sped/settings', (req, res) => {
+  const context = spedContext(req.db, Number(req.query.farm_id))
+  if (!context) return res.status(404).json({ error: 'Fazenda não encontrada.' })
+  const month = /^\d{4}-\d{2}$/.test(String(req.query.month || '')) ? String(req.query.month) : ''
+  let previous = null, invoices = 0, withoutFarm = 0
+  if (month) {
+    previous = req.db.prepare('SELECT carry, generated_at FROM sped_apuracao WHERE farm_id=? AND period=?').get(context.farm.id, previousMonth(month)) || null
+    const { from, to } = spedPeriod(month)
+    invoices = req.db.prepare("SELECT COUNT(*) n FROM invoices WHERE producer_id=? AND farm_id=? AND issue_date BETWEEN ? AND ? AND is_manual=0 AND COALESCE(document_type,'invoice')='invoice'").get(context.producer.id, context.farm.id, from, to).n
+    withoutFarm = req.db.prepare('SELECT COUNT(*) n FROM invoices WHERE producer_id=? AND farm_id IS NULL AND issue_date BETWEEN ? AND ? AND is_manual=0').get(context.producer.id, from, to).n
+  }
+  res.json({ settings: context.settings, accountant: context.accountant, previous, invoices, withoutFarm, version: month ? spedVersion(month.slice(0, 4)) : null })
+})
+app.put('/api/sped/settings', (req, res) => {
+  const farmId = Number(req.body.farm_id)
+  if (!req.db.prepare('SELECT id FROM farms WHERE id=?').get(farmId)) return res.status(404).json({ error: 'Fazenda não encontrada.' })
+  const settings = { ...defaultSpedSettings, ...(req.body.settings || {}) }
+  const accountant = { ...defaultSpedAccountant, ...(req.body.accountant || {}) }
+  req.db.transaction(() => {
+    req.db.prepare('INSERT INTO sped_settings (farm_id,data,updated_at) VALUES (?,?,CURRENT_TIMESTAMP) ON CONFLICT(farm_id) DO UPDATE SET data=excluded.data,updated_at=CURRENT_TIMESTAMP').run(farmId, JSON.stringify(settings))
+    req.db.prepare("INSERT INTO company_settings (key,value) VALUES ('sped_accountant',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(accountant))
+  })()
+  res.json({ ok: true })
+})
+app.get('/api/sped', (req, res) => {
+  const month = String(req.query.month || '')
+  if (!/^\d{4}-\d{2}$/.test(month)) return res.status(400).json({ error: 'Escolha o mês da escrituração.' })
+  const context = spedContext(req.db, Number(req.query.farm_id))
+  if (!context) return res.status(404).json({ error: 'Fazenda não encontrada.' })
+  const { from, to } = spedPeriod(month)
+  const invoices = req.db.prepare(`SELECT id,invoice_number,issue_date,xml_content,operation_type,participant_id FROM invoices
+    WHERE producer_id=? AND farm_id=? AND issue_date BETWEEN ? AND ? AND is_manual=0 AND COALESCE(document_type,'invoice')='invoice' ORDER BY issue_date,id`).all(context.producer.id, context.farm.id, from, to)
+  const findItem = req.db.prepare('SELECT id FROM sped_items WHERE item_key=?')
+  const addItem = req.db.prepare('INSERT INTO sped_items (item_key,description,ncm) VALUES (?,?,?)')
+  const itemCode = (key, item) => String(findItem.get(key)?.id ?? addItem.run(key, item.description, item.ncm).lastInsertRowid).padStart(12, '0')
+  const participantCode = (invoice, other) => invoice.participant_id ? String(invoice.participant_id) : other.document
+  const previousBalance = req.query.previous_balance !== undefined && req.query.previous_balance !== '' ? Number(String(req.query.previous_balance).replace(',', '.')) : (req.db.prepare('SELECT carry FROM sped_apuracao WHERE farm_id=? AND period=?').get(context.farm.id, previousMonth(month))?.carry || 0)
+  if (!Number.isFinite(previousBalance) || previousBalance < 0) return res.status(400).json({ error: 'Saldo credor anterior inválido.' })
+  const result = req.db.transaction(() => buildSped({ ...context, invoices, month, previousBalance, itemCode, participantCode }))()
+  const withoutFarm = req.db.prepare('SELECT COUNT(*) n FROM invoices WHERE producer_id=? AND farm_id IS NULL AND issue_date BETWEEN ? AND ? AND is_manual=0').get(context.producer.id, from, to).n
+  if (withoutFarm) result.warnings.push(`${withoutFarm} nota(s) do produtor neste mês estão sem fazenda e ficaram de fora. Vincule na Conferência se forem desta inscrição.`)
+  const manual = req.db.prepare('SELECT COUNT(*) n FROM invoices WHERE producer_id=? AND farm_id=? AND issue_date BETWEEN ? AND ? AND is_manual=1').get(context.producer.id, context.farm.id, from, to).n
+  if (manual) result.warnings.push(`${manual} lançamento(s) manual(is) do mês não têm XML e não entram no SPED.`)
+  // O saldo credor deste mês fica guardado para ser o saldo anterior do próximo.
+  if (!result.errors.length) req.db.prepare('INSERT INTO sped_apuracao (farm_id,period,carry,generated_at) VALUES (?,?,?,CURRENT_TIMESTAMP) ON CONFLICT(farm_id,period) DO UPDATE SET carry=excluded.carry,generated_at=CURRENT_TIMESTAMP').run(context.farm.id, month, result.summary.carry)
+  res.status(result.errors.length ? 422 : 200).json({ ...result, version: spedVersion(month.slice(0, 4)) })
 })
 
 const attachmentTypes = { 'application/pdf': '.pdf', 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp' }

@@ -1,3 +1,6 @@
+# -Runtime: node.exe que vai no pacote (o servidor usa Node 18); -ModulesFrom: pasta app de um pacote anterior
+# com o mesmo package-lock.json, para reaproveitar o node_modules ja compilado para esse Node.
+param([string]$Runtime = '', [string]$ModulesFrom = '')
 $ErrorActionPreference = 'Stop'
 
 # Gera o pacote de ATUALIZACAO para um servidor Windows que ja tem o Campo Certo instalado.
@@ -12,9 +15,11 @@ $stageApp = Join-Path $stageRoot 'app'
 $zipPath = Join-Path $releaseRoot "CampoCerto-Atualizacao-$stamp.zip"
 
 Set-Location -LiteralPath $projectRoot
+$node = if ($Runtime) { (Resolve-Path -LiteralPath $Runtime).Path } else { (Get-Command node.exe).Source }
+Write-Host "Node do pacote: $node ($(& $node --version))" -ForegroundColor Cyan
 
 Write-Host 'Executando os testes...' -ForegroundColor Cyan
-& npm.cmd test
+& $node --test (Get-ChildItem -LiteralPath (Join-Path $projectRoot 'server') -Filter '*.test.js' | ForEach-Object FullName)
 if ($LASTEXITCODE -ne 0) { throw 'Os testes falharam. O pacote nao foi gerado.' }
 
 Write-Host 'Gerando a interface de producao...' -ForegroundColor Cyan
@@ -27,17 +32,24 @@ Copy-Item -LiteralPath (Join-Path $projectRoot 'server') -Destination $stageApp 
 Get-ChildItem -LiteralPath (Join-Path $stageApp 'server') -Filter '*.test.js' | Remove-Item -Force
 Copy-Item -LiteralPath (Join-Path $projectRoot 'package.json') -Destination $stageApp
 Copy-Item -LiteralPath (Join-Path $projectRoot 'package-lock.json') -Destination $stageApp
-Copy-Item -LiteralPath (Get-Command node.exe).Source -Destination (Join-Path $stageApp 'runtime\node.exe')
+Copy-Item -LiteralPath $node -Destination (Join-Path $stageApp 'runtime\node.exe')
 Copy-Item -LiteralPath (Join-Path $projectRoot 'deploy\windows\instalar.ps1') -Destination $stageRoot
 Copy-Item -LiteralPath (Join-Path $projectRoot 'deploy\windows\Atualizar Campo Certo.cmd') -Destination $stageRoot
 Copy-Item -LiteralPath (Join-Path $projectRoot 'docs\sefaz-e-lcdpr.md') -Destination (Join-Path $stageRoot 'GUIA-SEFAZ-E-LCDPR.md')
 
 Write-Host 'Incluindo as dependencias do servidor...' -ForegroundColor Cyan
-Push-Location $stageApp
-try {
-  & npm.cmd ci --omit=dev --no-audit --no-fund
-  if ($LASTEXITCODE -ne 0) { throw 'Falha ao preparar as dependencias.' }
-} finally { Pop-Location }
+if ($ModulesFrom) {
+  $lockAntes = (Get-FileHash -LiteralPath (Join-Path $ModulesFrom 'package-lock.json')).Hash
+  $lockAgora = (Get-FileHash -LiteralPath (Join-Path $projectRoot 'package-lock.json')).Hash
+  if ($lockAntes -ne $lockAgora) { throw 'O package-lock.json mudou: gere as dependencias com npm ci (sem -ModulesFrom).' }
+  Copy-Item -LiteralPath (Join-Path $ModulesFrom 'node_modules') -Destination $stageApp -Recurse
+} else {
+  Push-Location $stageApp
+  try {
+    & npm.cmd ci --omit=dev --no-audit --no-fund
+    if ($LASTEXITCODE -ne 0) { throw 'Falha ao preparar as dependencias.' }
+  } finally { Pop-Location }
+}
 
 # Confere se o banco SQLite nativo carrega com o node.exe que vai junto no pacote.
 & (Join-Path $stageApp 'runtime\node.exe') -e "require('$($stageApp.Replace('\','/'))/node_modules/better-sqlite3')(':memory:').close()"
@@ -98,6 +110,9 @@ NOVIDADES DESTA VERSAO
   socios, uma para cada produtor). Corrige o erro ao editar ou ao recadastrar fazenda apagada.
 - Mensagens de cadastro repetido dizem qual produtor, fazenda ou participante ja usa o documento.
 - Nota da SEFAZ excluida na Conferencia volta para as guardadas e pode ser importada de novo.
+- Nova area SPED ICMS: gera a EFD ICMS/IPI mensal de cada inscricao estadual (fazenda) a partir das
+  notas importadas, no modelo do programa do escritorio, com apuracao do ICMS e saldo credor levado
+  de um mes para o outro. Validar no PVA da Receita antes de transmitir.
 "@
 Set-Content -LiteralPath (Join-Path $stageRoot 'LEIA-ME-ATUALIZACAO.txt') -Value $readme -Encoding UTF8
 

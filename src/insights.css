@@ -189,3 +189,7 @@ button .spinner { margin-right: 6px; }
 .lcdpr-details summary { padding: 12px 0; font-weight: 700; font-size: 13px; color: var(--green); cursor: pointer; }
 .lcdpr-details[open] { padding-bottom: 14px; display: grid; gap: 14px; }
 .lcdpr-details[open] summary { padding-bottom: 0; }
+
+/* SPED ICMS mensal */
+.sped-card { padding: 20px 22px; margin-top: 0; }
+.sped-alert { color: #9a5b00; font-weight: 600; }

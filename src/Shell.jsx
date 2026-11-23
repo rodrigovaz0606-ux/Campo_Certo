@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Sprout, LayoutDashboard, Users, Tractor, UserRound, Upload, LogOut, FileText, X, Menu, PanelLeftClose, PanelLeftOpen, UserCog, BarChart3, TableProperties } from "lucide-react";
+import { Sprout, LayoutDashboard, Users, Tractor, UserRound, Upload, LogOut, FileText, X, Menu, PanelLeftClose, PanelLeftOpen, UserCog, BarChart3, TableProperties, Landmark } from "lucide-react";
 import { CompanySwitcher } from "./CompanyControls";
 import { api } from "./api";
 import { ThemeToggle, GlobalProgress } from "./components";
@@ -10,6 +10,7 @@ import { Importer } from "./pages/Importer";
 import { Conference } from "./pages/Conference";
 import { AnnualSummary } from "./pages/AnnualSummary";
 import { CattleSummary } from "./pages/CattleSummary";
+import { Sped } from "./pages/Sped";
 
 export const nav = [
   ["dashboard", "Visão geral", LayoutDashboard],
@@ -20,12 +21,13 @@ export const nav = [
   ["conference", "Conferência", FileText],
   ["annual-summary", "Resumo anual", TableProperties],
   ["cattle-summary", "Estoque de animais", BarChart3],
+  ["sped", "SPED ICMS", Landmark],
 ];
 
 // Cada tela tem um endereço próprio (#/conferencia...), então F5, favoritos e o "voltar" do navegador funcionam.
 export const routes = {
   dashboard: "", producers: "produtores", farms: "fazendas", participants: "participantes", import: "importar",
-  conference: "conferencia", "annual-summary": "resumo-anual", "cattle-summary": "estoque-animais", users: "usuarios",
+  conference: "conferencia", "annual-summary": "resumo-anual", "cattle-summary": "estoque-animais", sped: "sped-icms", users: "usuarios",
 };
 
 export const hashSlug = () => decodeURIComponent(location.hash.replace(/^#\/?/, ""));
@@ -196,6 +198,7 @@ export function Page({ id, navigate, user }) {
   if (id === "import") return <Importer data={data} />;
   if (id === "conference") return <Conference data={data} />;
   if (id === "annual-summary") return <AnnualSummary data={data} />;
+  if (id === "sped") return <Sped data={data} />;
   if (id === "users" && user.is_admin) return <UserManagement currentUser={user} />;
   return <CattleSummary data={data} />;
 }
