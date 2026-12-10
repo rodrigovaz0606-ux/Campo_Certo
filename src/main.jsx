@@ -21,6 +21,15 @@ if ("serviceWorker" in navigator) {
 // Retorno do SaintSSO: troca o código pela sessão local e volta para a tela inicial.
 function SsoCallback({ onAuth }) {
   const [error, setError] = useState("");
+  // Já existe conta do Campo Certo com o mesmo e-mail: pede a senha dela uma vez para ligar ao SSO.
+  const [link, setLink] = useState(null);
+  const [sending, setSending] = useState(false);
+  const entrar = (data) => {
+    sessionStorage.removeItem("active-company");
+    localStorage.setItem("token", data.token);
+    localStorage.setItem("user", JSON.stringify(data.user));
+    onAuth(data.user);
+  };
   useEffect(() => {
     const params = new URLSearchParams(location.search);
     const voltar = () => { history.replaceState(null, "", "/"); };
@@ -31,14 +40,47 @@ function SsoCallback({ onAuth }) {
     }
     api("/auth/sso/callback", { method: "POST", body: JSON.stringify({ code: params.get("code"), state: params.get("state") }) })
       .then((data) => {
-        sessionStorage.removeItem("active-company");
-        localStorage.setItem("token", data.token);
-        localStorage.setItem("user", JSON.stringify(data.user));
         voltar();
-        onAuth(data.user);
+        if (data.link_required) setLink(data);
+        else entrar(data);
       })
       .catch((e) => { voltar(); setError(e.message); });
   }, []);
+  const ligar = async (event) => {
+    event.preventDefault();
+    setSending(true);
+    setError("");
+    try {
+      const password = new FormData(event.currentTarget).get("password");
+      entrar(await api("/auth/sso/link", { method: "POST", body: JSON.stringify({ link: link.link, password }) }));
+    } catch (e) {
+      setError(e.message);
+      if (/expirou|tentativas|ligada/.test(e.message)) setLink(null);
+    } finally {
+      setSending(false);
+    }
+  };
+  if (link) {
+    return (
+      <main style={{ display: "grid", placeItems: "center", minHeight: "100vh", padding: 16 }}>
+        <form className="form-card" onSubmit={ligar} style={{ maxWidth: 420 }}>
+          <p className="eyebrow">LIGAR AO SAINTSSO</p>
+          <h2>Você já tem conta no Campo Certo</h2>
+          <p className="muted">
+            Digite a senha da conta <strong>{link.email}</strong> ({link.name}) uma vez. Depois disso, o SaintSSO
+            entra direto nela.
+          </p>
+          <label>
+            Senha do Campo Certo
+            <input name="password" type="password" required autoFocus autoComplete="current-password" />
+          </label>
+          {error && <div className="error">{error}</div>}
+          <button className="primary" disabled={sending}>{sending ? "Aguarde..." : "Ligar e entrar"}</button>
+          <a href="/" style={{ display: "block", marginTop: 12 }}>Cancelar</a>
+        </form>
+      </main>
+    );
+  }
   return (
     <main style={{ display: "grid", placeItems: "center", minHeight: "100vh", gap: 12, textAlign: "center" }}>
       <div>

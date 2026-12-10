@@ -20,6 +20,13 @@ export function classifyNcm(codes) {
 const headUnits = new Set(['CB', 'CAB', 'CABS', 'CABECA', 'CABECAS', 'CBC', 'UN', 'UND', 'UNID', 'UNIDADE', 'U', 'ANIMAL', 'ANIMAIS', 'VOL', 'VOLUME', 'QT', 'QTD', 'QTDE']) // VOL: usado por frigoríficos (ex.: JBS) para cabeças
 const unitKey = value => String(value || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^A-Za-z]/g, '').toUpperCase()
 
+// Lado da nota para o produtor. Quem manda é o tpNF, não só a posição: na nota de entrada (tpNF=0) que o
+// frigorífico ou a cerealista emite ao comprar do produtor, ele aparece como destinatário, mas está vendendo.
+export function operationTypeFor(invoiceType, producerIsIssuer) {
+  const issuerReceives = String(invoiceType) === '0'
+  return producerIsIssuer === issuerReceives ? 'incoming' : 'outgoing'
+}
+
 export function cattleHeadCount(details) {
   let total = 0, found = false
   for (const detail of details) {
@@ -56,6 +63,8 @@ export function parseInvoiceXml(xml) {
   return {
     issueDate: rawDate ? String(rawDate).slice(0, 10) : null,
     invoiceNumber: ide.nNF != null ? String(ide.nNF) : '',
+    // tpNF: 0 = nota de entrada do emitente (ele recebe a mercadoria), 1 = nota de saída do emitente.
+    invoiceType: String(first(ide.tpNF) ?? '1'),
     amount: Number(total.vNF || 0),
     accessKey: String(protocol.chNFe || info?.['@_Id'] || '').replace(/^NFe/, ''),
     issuerName: first(issuer.xNome) || '',

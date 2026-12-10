@@ -2,7 +2,7 @@ import bcrypt from 'bcryptjs'
 import jwt from 'jsonwebtoken'
 import crypto from 'node:crypto'
 import { registry as db, companyDatabase, createCompany } from './tenancy.js'
-import { ssoEnabled, ssoStart, ssoFinish } from './sso.js'
+import { ssoEnabled, ssoStart, ssoFinish, ssoLinks } from './sso.js'
 
 const clean = value => String(value || '').trim()
 const asyncRoute = fn => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next)
@@ -14,6 +14,8 @@ const emailOwner = (email, exceptId = 0) => {
   const row = db.prepare('SELECT u.id,u.name,u.is_admin,c.name company_name,c.deleted_at FROM users u JOIN companies c ON c.id=u.company_id WHERE u.email=? AND u.id<>?').get(email, exceptId)
   return row ? { ...row, archived: Boolean(row.deleted_at) && !row.is_admin } : null
 }
+
+const pendingLinks = new Map() // link -> { sub, userId, ssoUserId, attempts, exp }
 
 export function identityRoutes(app, { secret, auth, adminOnly }) {
   const loginResponse = (res, id, status = 200) => {
@@ -41,9 +43,10 @@ export function identityRoutes(app, { secret, auth, adminOnly }) {
     loginResponse(res, user.id)
   }))
 
-  // Login único (SaintSSO). A conta local é ligada ao `sub` do SSO, nunca ao e-mail: o SSO não verifica e-mails,
-  // então vincular por e-mail deixaria alguém assumir a conta de outra pessoa.
-  app.get('/api/auth/sso', (req, res) => res.json({ enabled: ssoEnabled() }))
+  // Login único (SaintSSO). A conta local é ligada ao `sub` do SSO, nunca só ao e-mail: o SSO não verifica e-mails,
+  // então vincular por e-mail deixaria alguém assumir a conta de outra pessoa. Com e-mail igual, a ligação
+  // só acontece depois de a pessoa digitar a senha da conta do Campo Certo (/api/auth/sso/link).
+  app.get('/api/auth/sso', (req, res) => res.json(ssoEnabled() ? { enabled: true, ...ssoLinks() } : { enabled: false }))
   app.post('/api/auth/sso/start', asyncRoute(async (req, res) => {
     if (!ssoEnabled()) return res.status(404).json({ error: 'Login único desativado.' })
     const redirectUri = clean(req.body.redirect_uri)
@@ -55,7 +58,22 @@ export function identityRoutes(app, { secret, auth, adminOnly }) {
     let claims
     try { claims = await ssoFinish(clean(req.body.code), clean(req.body.state)) }
     catch (error) { return res.status(401).json({ error: error.message }) }
-    let user = db.prepare('SELECT u.id FROM users u JOIN companies c ON c.id=u.company_id WHERE u.sso_sub=? AND c.deleted_at IS NULL').get(claims.sub)
+    let user = db.prepare('SELECT u.id,u.email FROM users u JOIN companies c ON c.id=u.company_id WHERE u.sso_sub=? AND c.deleted_at IS NULL').get(claims.sub)
+    // Já existe uma conta do Campo Certo com o e-mail do SSO (e ainda sem SSO): em vez de criar outra conta,
+    // pede a senha dela uma vez para provar que é a mesma pessoa e liga as duas. Vale também para quem já
+    // tinha ganhado uma conta separada pelo SSO (e-mail @sso.invalid, porque o e-mail já estava em uso).
+    const ssoEmail = clean(claims.email).toLowerCase()
+    if (ssoEmail && (!user || user.email.endsWith('@sso.invalid'))) {
+      const target = db.prepare(`SELECT u.id,u.name,u.email FROM users u JOIN companies c ON c.id=u.company_id
+        WHERE u.email=? AND u.sso_sub IS NULL AND (c.deleted_at IS NULL OR u.is_admin=1)`).get(ssoEmail)
+      if (target) {
+        const now = Date.now()
+        for (const [key, value] of pendingLinks) if (value.exp < now) pendingLinks.delete(key)
+        const link = crypto.randomBytes(24).toString('base64url')
+        pendingLinks.set(link, { sub: claims.sub, userId: target.id, ssoUserId: user?.id || null, attempts: 0, exp: now + 10 * 60_000 })
+        return res.json({ link_required: true, link, email: target.email, name: target.name })
+      }
+    }
     if (!user) {
       // Primeiro acesso: cada assinante do SSO ganha a própria empresa (dados isolados) e entra como usuário comum.
       const name = clean(claims.name) || clean(claims.email) || 'Usuário'
@@ -70,9 +88,43 @@ export function identityRoutes(app, { secret, auth, adminOnly }) {
     }
     loginResponse(res, user.id)
   }))
+  // Confirma com a senha da conta existente e liga o SSO a ela.
+  app.post('/api/auth/sso/link', asyncRoute(async (req, res) => {
+    if (!ssoEnabled()) return res.status(404).json({ error: 'Login único desativado.' })
+    const key = clean(req.body.link)
+    const flow = pendingLinks.get(key)
+    if (!flow || flow.exp < Date.now()) { pendingLinks.delete(key); return res.status(401).json({ error: 'O pedido expirou. Entre novamente pelo SaintSSO.' }) }
+    const target = db.prepare('SELECT id,password_hash,sso_sub FROM users WHERE id=?').get(flow.userId)
+    if (!target || target.sso_sub) { pendingLinks.delete(key); return res.status(409).json({ error: 'Esta conta já está ligada a outro acesso do SaintSSO.' }) }
+    if (!await bcrypt.compare(String(req.body.password || ''), target.password_hash)) {
+      if (++flow.attempts >= 5) pendingLinks.delete(key)
+      return res.status(401).json({ error: flow.attempts >= 5 ? 'Muitas tentativas. Entre novamente pelo SaintSSO.' : 'Senha incorreta.' })
+    }
+    pendingLinks.delete(key)
+    const linked = db.transaction(() => {
+      // A conta separada criada antes pelo SSO perde o vínculo (e as sessões); a empresa dela fica com o administrador.
+      if (flow.ssoUserId) db.prepare('UPDATE users SET sso_sub=NULL,session_version=session_version+1 WHERE id=? AND sso_sub=?').run(flow.ssoUserId, flow.sub)
+      return db.prepare('UPDATE users SET sso_sub=? WHERE id=? AND sso_sub IS NULL').run(flow.sub, flow.userId).changes
+    })()
+    if (!linked) return res.status(409).json({ error: 'Não foi possível ligar as contas. Tente novamente.' })
+    loginResponse(res, flow.userId)
+  }))
 
   app.use('/api', auth)
   app.get('/api/me', (req, res) => res.json(req.user))
+  // Foto do próprio usuário. Fica fora do /api/me para não pesar todas as requisições.
+  app.get('/api/me/avatar', (req, res) => res.json({ avatar: db.prepare('SELECT avatar FROM users WHERE id=?').get(req.user.id)?.avatar || null }))
+  app.put('/api/me/avatar', (req, res) => {
+    const avatar = String(req.body.avatar || '')
+    if (!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(avatar)) return res.status(400).json({ error: 'Escolha uma imagem PNG, JPG ou WebP.' })
+    if (avatar.length > 300_000) return res.status(400).json({ error: 'A imagem ficou grande demais. Escolha outra.' })
+    db.prepare('UPDATE users SET avatar=? WHERE id=?').run(avatar, req.user.id)
+    res.json({ avatar })
+  })
+  app.delete('/api/me/avatar', (req, res) => {
+    db.prepare('UPDATE users SET avatar=NULL WHERE id=?').run(req.user.id)
+    res.json({ avatar: null })
+  })
   app.get('/api/companies', adminOnly, (req, res) => res.json(db.prepare('SELECT id,name,created_at FROM companies WHERE deleted_at IS NULL ORDER BY name').all()))
   app.post('/api/companies', adminOnly, (req, res) => {
     const name = clean(req.body.name)

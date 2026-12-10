@@ -23,6 +23,9 @@ async function discovery() {
 
 export const ssoEnabled = () => enabled
 
+// Endereço do SaintSSO: o botão "Meus sistemas" volta para ele, de onde se abre qualquer sistema.
+export const ssoLinks = () => ({ portal: issuer })
+
 export async function ssoStart(redirectUri) {
   const doc = await discovery()
   const now = Date.now()

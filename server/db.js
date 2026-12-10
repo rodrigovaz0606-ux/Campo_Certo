@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import { fileURLToPath } from 'node:url'
-import { parseInvoiceXml, classifyNcm } from './xml.js'
+import { parseInvoiceXml, classifyNcm, operationTypeFor } from './xml.js'
 import { ensureSefazTables } from './sefaz.js'
 
 export const dataDir = path.resolve(process.env.DATA_DIR || path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'data'))
@@ -166,6 +166,22 @@ runOnce('cattle-quantity-from-xml', () => {
   const save = db.prepare('UPDATE invoices SET cattle_quantity=? WHERE id=? AND cattle_quantity IS NULL')
   for (const row of rows) {
     try { const quantity = parseInvoiceXml(row.xml_content).cattleQuantity; if (quantity != null) save.run(quantity, row.id) } catch {}
+  }
+})
+// Notas de entrada (tpNF=0) emitidas pelo comprador (frigorífico, cerealista) com o produtor como destinatário
+// eram gravadas como entrada, mas são vendas do produtor. Só troca o que ainda está como a regra antiga gravou.
+runOnce('operation-type-from-tpnf', () => {
+  const rows = db.prepare(`SELECT i.id,i.operation_type,i.xml_content,p.cpf FROM invoices i JOIN producers p ON p.id=i.producer_id
+    WHERE i.is_manual=0 AND i.xml_content LIKE '%<tpNF>0</tpNF>%'`).all()
+  const save = db.prepare('UPDATE invoices SET operation_type=? WHERE id=? AND operation_type=?')
+  for (const row of rows) {
+    let parsed
+    try { parsed = parseInvoiceXml(row.xml_content) } catch { continue }
+    const isIssuer = parsed.issuerDocument === row.cpf
+    if (!isIssuer && parsed.recipientDocument !== row.cpf) continue
+    const before = isIssuer ? 'outgoing' : 'incoming'
+    const now = operationTypeFor(parsed.invoiceType, isIssuer)
+    if (now !== before) save.run(now, row.id, before)
   }
 })
 

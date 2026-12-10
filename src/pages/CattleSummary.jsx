@@ -47,6 +47,8 @@ export function CattleSummary({ data }) {
     } catch (e) { setError(e.message); }
     finally { setSaving(false); }
   };
+  const useNotes = () => setRows(current => current.map(row => row.code === 1 ? { ...row, acquisitions: Number(reference.acquisitions || 0), sales: Number(reference.sales || 0), from_notes: true } : row));
+  const cattleRow = rows.find(row => row.code === 1);
   const totalStock = rows.reduce((total, row) => total + finalStock(row), 0);
 
   return <>
@@ -91,7 +93,7 @@ export function CattleSummary({ data }) {
           <td className={finalStock(row) < 0 ? 'negative' : ''}><b>{finalStock(row).toLocaleString('pt-BR')}</b></td>
         </tr>)}</tbody>
       </table></div>}
-      <div className="animal-stock-reference"><div><b>Referência das notas de bovinos e bufalinos</b><span>Aquisições nas notas: {Number(reference.acquisitions || 0).toLocaleString('pt-BR')} · Vendas nas notas: {Number(reference.sales || 0).toLocaleString('pt-BR')} · {reference.informed_notes || 0} de {reference.cattle_notes || 0} notas com quantidade.</span></div><small>Use esta conferência como apoio ao preenchimento da linha 1.</small></div>
+      <div className="animal-stock-reference"><div><b>Referência das notas de bovinos e bufalinos</b><span>Aquisições nas notas: {Number(reference.acquisitions || 0).toLocaleString('pt-BR')} · Vendas nas notas: {Number(reference.sales || 0).toLocaleString('pt-BR')} · {reference.informed_notes || 0} de {reference.cattle_notes || 0} notas com quantidade.</span></div><div className="animal-stock-reference-actions"><small>{cattleRow?.from_notes ? 'Aquisições e vendas da linha 1 preenchidas com as notas. Confira e salve.' : 'Use esta conferência como apoio ao preenchimento da linha 1.'}</small><button type="button" className="outline compact" disabled={loading} onClick={useNotes}>Usar quantidades das notas</button></div></div>
       {error && <div className="error">{error}</div>}{message && <div className="success"><CheckCircle2 />{message}</div>}
       <div className="animal-stock-actions"><button className="primary compact" disabled={saving || loading} onClick={save}>{saving ? 'Salvando...' : 'Salvar movimentação'}</button></div>
     </section> : <div className="list-card"><Empty text="Selecione um produtor para preencher o estoque de animais." /></div>}
