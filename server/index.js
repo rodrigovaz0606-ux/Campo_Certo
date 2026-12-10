@@ -7,7 +7,7 @@ import crypto from 'node:crypto'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { registry as db, closeDatabases } from './tenancy.js'
-import { parseInvoiceXml } from './xml.js'
+import { parseInvoiceXml, operationTypeFor } from './xml.js'
 import { identityRoutes } from './identity.js'
 import { backupRoot, listBackups, runBackup, startBackupSchedule } from './backup.js'
 import { buildLcdpr, mergeSettings, farmLcdpr, defaultAccountant, LCDPR_LAYOUT_VERSION } from './lcdpr.js'
@@ -57,8 +57,8 @@ const participantFromXml = (database, document, name) => {
   return Number(insertParticipantFromXml.run(cleanText(name) || `Participante ${normalizedDocument}`, normalizedDocument).lastInsertRowid)
 }
 const invoiceParties = (parsed, producerDocument) => {
-  if (parsed.issuerDocument === producerDocument) return { operationType: 'outgoing', participantDocument: parsed.recipientDocument, participantName: parsed.recipientName, producerStateRegistration: parsed.issuerStateRegistration }
-  if (parsed.recipientDocument === producerDocument) return { operationType: 'incoming', participantDocument: parsed.issuerDocument, participantName: parsed.issuerName, producerStateRegistration: parsed.recipientStateRegistration }
+  if (parsed.issuerDocument === producerDocument) return { operationType: operationTypeFor(parsed.invoiceType, true), participantDocument: parsed.recipientDocument, participantName: parsed.recipientName, producerStateRegistration: parsed.issuerStateRegistration }
+  if (parsed.recipientDocument === producerDocument) return { operationType: operationTypeFor(parsed.invoiceType, false), participantDocument: parsed.issuerDocument, participantName: parsed.issuerName, producerStateRegistration: parsed.recipientStateRegistration }
   return null
 }
 
@@ -102,7 +102,11 @@ function adminOnly(req, res, next) {
 }
 
 // Antes do login: o Emissor se identifica pela assinatura, não por sessão.
-integrationRoutes(app, { importerFor: (database, producer) => invoiceImporter(database, producer), deleteInvoice: (database, id) => deleteInvoice(database, id) })
+integrationRoutes(app, {
+  importerFor: (database, producer) => invoiceImporter(database, producer),
+  deleteInvoice: (database, id) => deleteInvoice(database, id),
+  storeCertificate: (...args) => storeProducerCertificate(...args),
+})
 identityRoutes(app, { secret, auth, adminOnly })
 app.get('/api/backups', adminOnly, (req, res) => res.json({ folder: backupRoot, items: listBackups() }))
 app.post('/api/backups', adminOnly, asyncRoute(async (req, res) => res.status(201).json(await runBackup('Manual'))))
@@ -279,20 +283,27 @@ const publicCertificate = row => row ? { holder_name: row.holder_name, holder_do
 app.get('/api/producers/:id/certificate', (req, res) => {
   res.json(publicCertificate(req.db.prepare('SELECT holder_name,holder_document,valid_until,uf,created_at FROM certificates WHERE producer_id=?').get(req.params.id)))
 })
+// Confere (UF, senha, validade, mesmo CPF) e guarda o certificado do produtor, cifrado com o segredo
+// do servidor. Usado pela tela e pela integração com o Emissor. Devolve { error } ou o certificado.
+function storeProducerCertificate(database, producer, pfx, password, ufInformada) {
+  const uf = String(ufInformada || 'GO').toUpperCase()
+  if (!UF_CODES[uf]) return { error: 'UF inválida.' }
+  let certificate
+  try { certificate = readCertificate(pfx, password) } catch (error) { return { error: error.message } }
+  if (new Date(certificate.validUntil).getTime() < Date.now()) return { error: `Este certificado venceu em ${new Date(certificate.validUntil).toLocaleDateString('pt-BR')}.` }
+  if (certificate.document && certificate.document !== producer.cpf) return { error: `O certificado é do CPF/CNPJ ${certificate.document}, diferente do CPF do produtor.` }
+  database.prepare(`INSERT INTO certificates (producer_id,sealed,holder_name,holder_document,valid_until,uf,created_at) VALUES (?,?,?,?,?,?,CURRENT_TIMESTAMP)
+    ON CONFLICT(producer_id) DO UPDATE SET sealed=excluded.sealed,holder_name=excluded.holder_name,holder_document=excluded.holder_document,valid_until=excluded.valid_until,uf=excluded.uf,created_at=CURRENT_TIMESTAMP`)
+    .run(producer.id, sealCertificate(pfx, password, secret), certificate.holderName, certificate.document, certificate.validUntil, uf)
+  return publicCertificate(database.prepare('SELECT holder_name,holder_document,valid_until,uf,created_at FROM certificates WHERE producer_id=?').get(producer.id))
+}
 app.put('/api/producers/:id/certificate', upload.single('file'), (req, res) => {
   const producer = req.db.prepare('SELECT id,cpf FROM producers WHERE id=?').get(req.params.id)
   if (!producer) return res.status(404).json({ error: 'Produtor não encontrado.' })
   if (!req.file) return res.status(400).json({ error: 'Selecione o arquivo .pfx ou .p12 do certificado.' })
-  const uf = String(req.body.uf || 'GO').toUpperCase()
-  if (!UF_CODES[uf]) return res.status(400).json({ error: 'UF inválida.' })
-  let certificate
-  try { certificate = readCertificate(req.file.buffer, req.body.password) } catch (error) { return res.status(400).json({ error: error.message }) }
-  if (new Date(certificate.validUntil).getTime() < Date.now()) return res.status(400).json({ error: `Este certificado venceu em ${new Date(certificate.validUntil).toLocaleDateString('pt-BR')}.` })
-  if (certificate.document && certificate.document !== producer.cpf) return res.status(400).json({ error: `O certificado é do CPF/CNPJ ${certificate.document}, diferente do CPF do produtor.` })
-  req.db.prepare(`INSERT INTO certificates (producer_id,sealed,holder_name,holder_document,valid_until,uf,created_at) VALUES (?,?,?,?,?,?,CURRENT_TIMESTAMP)
-    ON CONFLICT(producer_id) DO UPDATE SET sealed=excluded.sealed,holder_name=excluded.holder_name,holder_document=excluded.holder_document,valid_until=excluded.valid_until,uf=excluded.uf,created_at=CURRENT_TIMESTAMP`)
-    .run(producer.id, sealCertificate(req.file.buffer, req.body.password, secret), certificate.holderName, certificate.document, certificate.validUntil, uf)
-  res.json(publicCertificate(req.db.prepare('SELECT holder_name,holder_document,valid_until,uf,created_at FROM certificates WHERE producer_id=?').get(producer.id)))
+  const stored = storeProducerCertificate(req.db, producer, req.file.buffer, req.body.password, req.body.uf)
+  if (stored.error) return res.status(400).json({ error: stored.error })
+  res.json(stored)
 })
 app.delete('/api/producers/:id/certificate', (req, res) => { req.db.prepare('DELETE FROM certificates WHERE producer_id=?').run(req.params.id); res.status(204).end() })
 app.get('/api/sefaz/status', (req, res) => {
@@ -389,12 +400,15 @@ app.post('/api/invoices/manual', (req, res) => {
   const info = req.db.prepare(`INSERT INTO invoices (producer_id,farm_id,participant_id,issue_date,invoice_number,amount,original_filename,xml_content,operation_type,ncm_category,cattle_quantity,is_reviewed,is_manual,document_type,movement) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,1,?,?)`).run(producerId,farmId,participantId,issueDate,invoiceNumber,amount,filename,'',operationType,normalizedCategory,normalizedQuantity,1,documentType,movement)
   res.status(201).json({ id: info.lastInsertRowid })
 })
+// Nota da fazenda: a importada pelo XML pertence à fazenda da Inscrição Estadual do produtor na nota;
+// o lançamento manual (ou nota sem IE) usa a fazenda escolhida.
+const FARM_FILTER = `((i.is_manual=0 AND COALESCE(i.producer_state_registration,'')<>'' AND i.producer_state_registration=(SELECT state_registration FROM farms WHERE id=? AND producer_id=i.producer_id)) OR ((i.is_manual=1 OR COALESCE(i.producer_state_registration,'')='') AND i.farm_id=?))`
 app.get('/api/invoices', (req, res) => {
   if (!req.query.producer_id) return res.json([])
   const filters=[]; const params=[]
   if (req.query.producer_id) { filters.push('i.producer_id=?'); params.push(req.query.producer_id) }
   if (req.query.farm_id) {
-    filters.push(`((i.is_manual=0 AND COALESCE(i.producer_state_registration,'')<>'' AND i.producer_state_registration=(SELECT state_registration FROM farms WHERE id=? AND producer_id=i.producer_id)) OR ((i.is_manual=1 OR COALESCE(i.producer_state_registration,'')='') AND i.farm_id=?))`)
+    filters.push(FARM_FILTER)
     params.push(req.query.farm_id, req.query.farm_id)
   }
   if (req.query.year) {
@@ -438,7 +452,7 @@ app.get('/api/cattle-summary', (req, res) => {
   const filters = ["i.ncm_category='cattle'", "strftime('%Y',i.issue_date)=?"]
   const params = [String(req.query.year || new Date().getFullYear())]
   if (req.query.producer_id) { filters.push('i.producer_id=?'); params.push(req.query.producer_id) }
-  if (req.query.farm_id) { filters.push('i.farm_id=?'); params.push(req.query.farm_id) }
+  if (req.query.farm_id) { filters.push(FARM_FILTER); params.push(req.query.farm_id, req.query.farm_id) }
   const summary = req.db.prepare(`SELECT
     COALESCE(SUM(CASE WHEN i.operation_type='incoming' THEN i.cattle_quantity WHEN i.operation_type='outgoing' THEN -i.cattle_quantity ELSE 0 END),0) animals,
     COALESCE(SUM(CASE WHEN i.operation_type='incoming' THEN i.cattle_quantity ELSE 0 END),0) incoming_animals,
@@ -461,10 +475,12 @@ app.get('/api/animal-stock', (req, res) => {
   if (!req.db.prepare('SELECT id FROM producers WHERE id=?').get(producerId)) return res.status(400).json({ error: 'Produtor inválido.' })
   if (farmId && !req.db.prepare('SELECT id FROM farms WHERE id=? AND producer_id=?').get(farmId, producerId)) return res.status(400).json({ error: 'A fazenda selecionada não pertence ao produtor.' })
   const saved = new Map(req.db.prepare('SELECT * FROM animal_stock WHERE producer_id=? AND farm_id=? AND year=?').all(producerId, farmId, year).map(row => [row.species_code, row]))
-  const referenceFilters = ["ncm_category='cattle'", "strftime('%Y',issue_date)=?", 'producer_id=?']; const referenceParams = [String(year), producerId]
-  if (farmId) { referenceFilters.push('farm_id=?'); referenceParams.push(farmId) }
-  const reference = req.db.prepare(`SELECT COALESCE(SUM(CASE WHEN operation_type='incoming' THEN cattle_quantity ELSE 0 END),0) acquisitions, COALESCE(SUM(CASE WHEN operation_type='outgoing' THEN cattle_quantity ELSE 0 END),0) sales, COUNT(CASE WHEN cattle_quantity IS NOT NULL THEN 1 END) informed_notes, COUNT(*) cattle_notes FROM invoices WHERE ${referenceFilters.join(' AND ')}`).get(...referenceParams)
-  res.json({ rows: animalSpecies.map(species => ({ ...species, initial_stock: 0, acquisitions: 0, births: 0, consumption_losses: 0, sales: 0, ...saved.get(species.code) })), reference })
+  const referenceFilters = ["i.ncm_category='cattle'", "strftime('%Y',i.issue_date)=?", 'i.producer_id=?']; const referenceParams = [String(year), producerId]
+  if (farmId) { referenceFilters.push(FARM_FILTER); referenceParams.push(farmId, farmId) }
+  const reference = req.db.prepare(`SELECT COALESCE(SUM(CASE WHEN i.operation_type='incoming' THEN i.cattle_quantity ELSE 0 END),0) acquisitions, COALESCE(SUM(CASE WHEN i.operation_type='outgoing' THEN i.cattle_quantity ELSE 0 END),0) sales, COUNT(CASE WHEN i.cattle_quantity IS NOT NULL THEN 1 END) informed_notes, COUNT(*) cattle_notes FROM invoices i WHERE ${referenceFilters.join(' AND ')}`).get(...referenceParams)
+  // Bovinos ainda sem ficha salva: aquisições e vendas já vêm das quantidades das notas.
+  const fromNotes = species => species.code === 1 && !saved.has(1) ? { acquisitions: reference.acquisitions, sales: reference.sales, from_notes: true } : {}
+  res.json({ rows: animalSpecies.map(species => ({ ...species, initial_stock: 0, acquisitions: 0, births: 0, consumption_losses: 0, sales: 0, ...fromNotes(species), ...saved.get(species.code) })), reference })
 })
 app.put('/api/animal-stock', (req, res) => {
   const producerId = Number(req.body.producer_id); const farmId = Number(req.body.farm_id || 0); const year = Number(req.body.year); const rows = req.body.rows
@@ -626,7 +642,7 @@ app.get('/api/sped', (req, res) => {
   res.status(result.errors.length ? 422 : 200).json({ ...result, version: spedVersion(month.slice(0, 4)) })
 })
 
-const attachmentTypes = { 'application/pdf': '.pdf', 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp' }
+const attachmentTypes = {'application/pdf': '.pdf', 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp' }
 const safeFilename = name => String(name || 'comprovante').normalize('NFC').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').slice(0, 150) || 'comprovante'
 app.get('/api/invoices/:id/attachments', (req, res) => {
   if (!req.db.prepare('SELECT id FROM invoices WHERE id=?').get(req.params.id)) return res.status(404).json({ error: 'Lançamento não encontrado.' })

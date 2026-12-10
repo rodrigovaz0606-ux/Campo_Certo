@@ -1,12 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { classifyNcm, parseInvoiceXml } from './xml.js'
+import { classifyNcm, parseInvoiceXml, operationTypeFor } from './xml.js'
 
 const cattleXml = items => `<nfeProc><NFe><infNFe Id="NFe1"><ide><nNF>1</nNF><dhEmi>2026-03-03T10:00:00-03:00</dhEmi></ide><emit><CPF>11122233344</CPF></emit><dest><CPF>55566677788</CPF></dest>${items.map(([ncm, unit, qty]) => `<det><prod><NCM>${ncm}</NCM><uCom>${unit}</uCom><qCom>${qty}</qCom></prod></det>`).join('')}<total><ICMSTot><vNF>112000.00</vNF></ICMSTot></total></infNFe></NFe></nfeProc>`
 
 test('extrai os principais dados de uma NFe', () => {
   const xml='<nfeProc><NFe><infNFe Id="NFe123"><ide><nNF>42</nNF><dhEmi>2026-08-04T10:00:00-03:00</dhEmi></ide><emit><xNome>Fazenda Sol</xNome><CPF>11122233344</CPF><IE>11.408.371-1</IE></emit><dest><xNome>Frigorifico Boi Bom</xNome><CNPJ>55566677000188</CNPJ><IE>987654321</IE></dest><det><prod><NCM>01022190</NCM></prod></det><total><ICMSTot><vNF>1520.75</vNF></ICMSTot></total></infNFe></NFe><protNFe><infProt><chNFe>123</chNFe></infProt></protNFe></nfeProc>'
-  assert.deepEqual(parseInvoiceXml(xml), { issueDate:'2026-08-04', invoiceNumber:'42', amount:1520.75, accessKey:'123', issuerName:'Fazenda Sol', recipientName:'Frigorifico Boi Bom', issuerDocument:'11122233344', recipientDocument:'55566677000188', issuerStateRegistration:'114083711', recipientStateRegistration:'987654321', issuerAddress:{street:'',number:'',complement:'',neighborhood:'',zipCode:''}, recipientAddress:{street:'',number:'',complement:'',neighborhood:'',zipCode:''}, ncmCodes:['01022190'], ncmCategory:'cattle', cattleQuantity:null })
+  assert.deepEqual(parseInvoiceXml(xml), { issueDate:'2026-08-04', invoiceNumber:'42', invoiceType:'1', amount:1520.75, accessKey:'123', issuerName:'Fazenda Sol', recipientName:'Frigorifico Boi Bom', issuerDocument:'11122233344', recipientDocument:'55566677000188', issuerStateRegistration:'114083711', recipientStateRegistration:'987654321', issuerAddress:{street:'',number:'',complement:'',neighborhood:'',zipCode:''}, recipientAddress:{street:'',number:'',complement:'',neighborhood:'',zipCode:''}, ncmCodes:['01022190'], ncmCategory:'cattle', cattleQuantity:null })
 })
 
 test('classifica os NCMs de gado, soja e outros', () => {
@@ -33,4 +33,16 @@ test('classifica combustíveis (diesel, gasolina, GLP, etanol, biodiesel e lubri
   for (const code of ['27101921', '27101259', '27111910', '22071000', '22072019', '38260000', '27101931']) assert.equal(classifyNcm([code]), 'fuel', code)
   assert.equal(classifyNcm(['22029000']), 'other') // bebida, não é etanol
   assert.equal(classifyNcm(['27101921', '01022190']), 'cattle') // gado tem prioridade
+})
+
+test('lado da nota para o produtor segue o tpNF', () => {
+  // Nota de entrada do frigorífico (tpNF=0) com o produtor como destinatário: é venda do produtor.
+  const frigorifico = parseInvoiceXml('<NFe><infNFe><ide><nNF>9</nNF><tpNF>0</tpNF></ide><emit><CNPJ>55566677000188</CNPJ></emit><dest><CPF>00247707104</CPF></dest></infNFe></NFe>')
+  assert.equal(frigorifico.invoiceType, '0')
+  assert.equal(frigorifico.recipientDocument, '00247707104')
+  assert.equal(operationTypeFor(frigorifico.invoiceType, false), 'outgoing')
+  assert.equal(operationTypeFor('1', false), 'incoming') // compra do fornecedor
+  assert.equal(operationTypeFor('1', true), 'outgoing') // nota de produtor de venda
+  assert.equal(operationTypeFor('0', true), 'incoming') // nota de entrada emitida pelo próprio produtor
+  assert.equal(parseInvoiceXml(cattleXml([['01022990', 'CAB', '1']])).invoiceType, '1') // sem tpNF: saída
 })

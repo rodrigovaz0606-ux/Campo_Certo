@@ -306,3 +306,10 @@
 :root[data-theme="dark"] .lcdpr-farm-option.checked { background: #1f3127; border-color: #2f4a3a; }
 :root[data-theme="dark"] .lcdpr-details, :root[data-theme="dark"] .farm-fiscal { border-color: var(--border-2); }
 :root[data-theme="dark"] .sped-alert { color: #e3b768; }
+:root[data-theme="dark"] .form-card .secondary { background: transparent; border-color: var(--border); color: var(--text-strong); }
+:root[data-theme="dark"] .form-card .secondary:hover:not(:disabled) { background: #1f2823; }
+
+:root[data-theme="dark"] .account-menu { background: var(--surface-2); border-color: var(--border-2); }
+:root[data-theme="dark"] .account-menu button { color: var(--text); }
+:root[data-theme="dark"] .account-menu button svg { color: var(--accent); }
+:root[data-theme="dark"] .account-menu button:hover:not(:disabled) { background: var(--accent-soft); }

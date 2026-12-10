@@ -113,6 +113,11 @@ NOVIDADES DESTA VERSAO
 - Nova area SPED ICMS: gera a EFD ICMS/IPI mensal de cada inscricao estadual (fazenda) a partir das
   notas importadas, no modelo do programa do escritorio, com apuracao do ICMS e saldo credor levado
   de um mes para o outro. Validar no PVA da Receita antes de transmitir.
+- Login unico (SaintSSO): aberto pelo SSO (?sso=1), entra sozinho, sem a tela de login; botao
+  "Meus sistemas" no topo volta para a aba do SSO, de onde se abre o Emissor.
+- Integracao com o Emissor: recebe o certificado A1 do produtor cadastrado no Emissor (a rota que
+  faltava no pacote anterior; o Emissor do servidor ja envia).
+- Tela de entrada com os aneis em movimento suave; botao "Entrar com SaintSSO" com o visual do sistema.
 "@
 Set-Content -LiteralPath (Join-Path $stageRoot 'LEIA-ME-ATUALIZACAO.txt') -Value $readme -Encoding UTF8
 

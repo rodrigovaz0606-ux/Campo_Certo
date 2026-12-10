@@ -45,3 +45,29 @@ test('e-mail de usuário de empresa excluída pode ser usado de novo; e-mail em 
   assert.equal(duplicate.status, 409)
   assert.match(duplicate.data.error, /Já existe um usuário com este e-mail \(Teste novo, empresa TESTE LTDA\)/)
 })
+
+test('cada usuário personaliza e remove a própria foto', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'campo-avatar-'))
+  const app = await start(dir)
+  t.after(async () => { await app.stop(); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }) })
+  const call = async (endpoint, token, { method = 'GET', body } = {}) => {
+    const response = await fetch(`${app.url}/api${endpoint}`, { method, headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: body && JSON.stringify(body) })
+    return { status: response.status, data: await response.json().catch(() => null) }
+  }
+  const admin = (await call('/auth/register', null, { method: 'POST', body: { name: 'Admin', email: 'admin@t.local', password: 'teste123' } })).data.token
+  await call('/users', admin, { method: 'POST', body: { name: 'Outro', email: 'outro@t.local', password: 'outro12', company_id: 1 } })
+  const other = (await call('/auth/login', null, { method: 'POST', body: { email: 'outro@t.local', password: 'outro12' } })).data.token
+  const photo = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQ=='
+
+  assert.equal((await call('/me/avatar', null)).status, 401)
+  assert.deepEqual((await call('/me/avatar', admin)).data, { avatar: null })
+  assert.equal((await call('/me/avatar', admin, { method: 'PUT', body: { avatar: 'javascript:alert(1)' } })).status, 400)
+  assert.equal((await call('/me/avatar', admin, { method: 'PUT', body: { avatar: 'data:image/svg+xml;base64,PHN2Zz4=' } })).status, 400)
+  assert.equal((await call('/me/avatar', admin, { method: 'PUT', body: { avatar: `data:image/png;base64,${'A'.repeat(300_001)}` } })).status, 400)
+  assert.equal((await call('/me/avatar', admin, { method: 'PUT', body: { avatar: photo } })).status, 200)
+  assert.equal((await call('/me/avatar', admin)).data.avatar, photo)
+  assert.equal((await call('/me/avatar', other)).data.avatar, null) // a foto é de cada usuário
+  assert.equal((await call('/me', admin)).data.avatar, undefined) // não pesa o /me
+  assert.equal((await call('/me/avatar', admin, { method: 'DELETE' })).status, 200)
+  assert.equal((await call('/me/avatar', admin)).data.avatar, null)
+})

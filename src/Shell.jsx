@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { Sprout, LayoutDashboard, Users, Tractor, UserRound, Upload, LogOut, FileText, X, Menu, PanelLeftClose, PanelLeftOpen, UserCog, BarChart3, TableProperties, Landmark } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Sprout, LayoutDashboard, Users, Tractor, UserRound, Upload, LogOut, FileText, X, Menu, PanelLeftClose, PanelLeftOpen, UserCog, BarChart3, TableProperties, Landmark, LayoutGrid, ImagePlus, Trash2 } from "lucide-react";
 import { CompanySwitcher } from "./CompanyControls";
 import { api } from "./api";
 import { ThemeToggle, GlobalProgress } from "./components";
@@ -34,12 +34,80 @@ export const hashSlug = () => decodeURIComponent(location.hash.replace(/^#\/?/, 
 
 export const pageFromHash = () => Object.keys(routes).find((id) => routes[id] === hashSlug()) || "dashboard";
 
+// Reduz a imagem escolhida a um quadrado de 192px (recorte central), para guardar leve no cadastro.
+const squareImage = file => new Promise((resolve, reject) => {
+  const url = URL.createObjectURL(file);
+  const image = new Image();
+  image.onload = () => {
+    const side = Math.min(image.naturalWidth, image.naturalHeight);
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 192;
+    const context = canvas.getContext("2d");
+    context.fillStyle = "#fff";
+    context.fillRect(0, 0, 192, 192);
+    context.drawImage(image, (image.naturalWidth - side) / 2, (image.naturalHeight - side) / 2, side, side, 0, 0, 192, 192);
+    URL.revokeObjectURL(url);
+    resolve(canvas.toDataURL("image/jpeg", 0.86));
+  };
+  image.onerror = () => { URL.revokeObjectURL(url); reject(new Error("Não consegui abrir essa imagem.")); };
+  image.src = url;
+});
+
+// Usuário no rodapé da barra lateral: clicando abre o menu para trocar ou remover a foto.
+function AccountMenu({ user }) {
+  const [avatar, setAvatar] = useState(null), [menuOpen, setMenuOpen] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState("");
+  const fileInput = useRef(null), box = useRef(null);
+  useEffect(() => { api("/me/avatar").then(result => setAvatar(result.avatar)).catch(() => {}); }, [user.id]);
+  useEffect(() => {
+    if (!menuOpen) return;
+    const close = event => { if (box.current && !box.current.contains(event.target)) setMenuOpen(false); };
+    const escape = event => event.key === "Escape" && setMenuOpen(false);
+    document.addEventListener("mousedown", close); document.addEventListener("keydown", escape);
+    return () => { document.removeEventListener("mousedown", close); document.removeEventListener("keydown", escape); };
+  }, [menuOpen]);
+  const choose = async event => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    setBusy(true); setError("");
+    try {
+      if (!file.type.startsWith("image/")) throw new Error("Escolha um arquivo de imagem.");
+      const result = await api("/me/avatar", { method: "PUT", body: JSON.stringify({ avatar: await squareImage(file) }) });
+      setAvatar(result.avatar); setMenuOpen(false);
+    } catch (e) { setError(e.message); }
+    finally { setBusy(false); }
+  };
+  const remove = async () => {
+    setBusy(true); setError("");
+    try { await api("/me/avatar", { method: "DELETE" }); setAvatar(null); setMenuOpen(false); }
+    catch (e) { setError(e.message); }
+    finally { setBusy(false); }
+  };
+  return <div className="account-wrap" ref={box}>
+    <button type="button" className="account" data-tip={`${user.name} · ${user.email}`} aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => { setMenuOpen(value => !value); setError(""); }}>
+      <div className={`avatar${avatar ? " has-photo" : ""}`}>{avatar ? <img src={avatar} alt="" /> : user.name.slice(0, 2).toUpperCase()}</div>
+      <div className="side-label">
+        <b>{user.name}</b>
+        <small>{user.email}</small>
+      </div>
+    </button>
+    {menuOpen && <div className="account-menu" role="menu">
+      <button type="button" role="menuitem" disabled={busy} onClick={() => fileInput.current?.click()}><ImagePlus />{busy ? "Enviando..." : "Personalizar foto"}</button>
+      {avatar && <button type="button" role="menuitem" disabled={busy} onClick={remove}><Trash2 />Remover foto</button>}
+      {error && <small className="account-menu-error">{error}</small>}
+    </div>}
+    <input ref={fileInput} type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden onChange={choose} />
+  </div>;
+}
+
 export function Shell({ user, onLogout, theme, onThemeToggle }) {
   const [requestedPage, setRequestedPage] = useState(pageFromHash),
     [open, setOpen] = useState(false),
     [sidebarCollapsed, setSidebarCollapsed] = useState(
       () => localStorage.getItem("sidebar-collapsed") === "true",
     );
+  const [sso, setSso] = useState(null);
+  useEffect(() => { api("/auth/sso").then(setSso).catch(() => {}); }, []);
   const availableNav = user.is_admin ? [...nav, ["users", "Usuários", UserCog]] : nav;
   const page = availableNav.some(([id]) => id === requestedPage) ? requestedPage : "dashboard";
   useEffect(() => {
@@ -100,13 +168,7 @@ export function Shell({ user, onLogout, theme, onThemeToggle }) {
           ))}
         </nav>
         <div className="side-footer">
-          <div className="account" data-tip={`${user.name} · ${user.email}`}>
-            <div className="avatar">{user.name.slice(0, 2).toUpperCase()}</div>
-            <div className="side-label">
-              <b>{user.name}</b>
-              <small>{user.email}</small>
-            </div>
-          </div>
+          <AccountMenu user={user} />
           <button className="logout" type="button" data-tip="Sair" aria-label="Sair" onClick={onLogout}>
             <LogOut />
             <span className="side-label">Sair</span>
@@ -133,6 +195,13 @@ export function Shell({ user, onLogout, theme, onThemeToggle }) {
             <h2>{availableNav.find((x) => x[0] === page)?.[1]}</h2>
           </div>
           <CompanySwitcher user={user} api={api} />
+          {/* Login único: volta para a aba do SaintSSO, de onde se abre qualquer outro sistema. */}
+          {sso?.enabled && (
+            <a className="theme-toggle sso-back" href={`${sso.portal}/account`} target="saintsso" title="Voltar ao SaintSSO para abrir outro sistema">
+              <LayoutGrid />
+              <span>Meus sistemas</span>
+            </a>
+          )}
           <ThemeToggle theme={theme} onToggle={onThemeToggle} />
           <span className="today">Safra organizada, decisão segura.</span>
         </header>

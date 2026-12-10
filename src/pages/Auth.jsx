@@ -8,7 +8,12 @@ export function Auth({ onAuth, theme, onThemeToggle }) {
     [error, setError] = useState("");
   const [sso, setSso] = useState(false);
   useEffect(() => {
-    api("/auth/sso").then((r) => setSso(Boolean(r?.enabled))).catch(() => {});
+    api("/auth/sso").then((r) => {
+      setSso(Boolean(r?.enabled));
+      // Vindo de outro sistema (?sso=1): entra direto pelo SaintSSO, sem clicar. Com a sessão do SSO
+      // aberta, ele nem pede senha: volta logado.
+      if (r?.enabled && new URLSearchParams(location.search).get("sso") === "1") entrarComSso();
+    }).catch(() => {});
   }, []);
   const entrarComSso = async () => {
     setLoading(true);

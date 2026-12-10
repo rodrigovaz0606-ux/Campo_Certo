@@ -10,3 +10,7 @@ releases/
 .env.*
 !.env.example
 *.log
+farmplus-captura/
+farmplus-exportacao/
+teste-local/
+scripts/farmplus/

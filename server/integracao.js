@@ -81,7 +81,37 @@ const fazendaParaEmissor = f => ({
   }
 })
 
-export function integrationRoutes(app, { importerFor, deleteInvoice }) {
+/** Abre o pacote do certificado que o Emissor manda: AES-256-GCM com a chave
+ * HMAC-SHA256(segredo, "certificado-a1"); base64(nonce 12 || cifrado || etiqueta 16). */
+export function abrirPacote(secret, base64) {
+  const dados = Buffer.from(String(base64 || ''), 'base64')
+  if (dados.length < 12 + 16 + 2) throw new Error('pacote inválido')
+  const chave = crypto.createHmac('sha256', secret).update('certificado-a1').digest()
+  const decifra = crypto.createDecipheriv('aes-256-gcm', chave, dados.subarray(0, 12))
+  decifra.setAuthTag(dados.subarray(dados.length - 16))
+  return JSON.parse(Buffer.concat([decifra.update(dados.subarray(12, dados.length - 16)), decifra.final()]).toString('utf8'))
+}
+
+export function integrationRoutes(app, { importerFor, deleteInvoice, storeCertificate }) {
+  // Certificado A1 do produtor cadastrado no Emissor: vale aqui também (busca de notas na SEFAZ).
+  // Chega cifrado; é conferido (mesmo CPF, validade) e guardado como pela tela de certificado.
+  app.post('/api/integracao/emissor/certificado', (req, res) => {
+    if (!autorizado(req, res)) return
+    const b = req.body || {}
+    const documento = soDigitos(b.documento)
+    if (documento.length !== 11) return res.status(422).json({ error: 'O Campo Certo só usa certificado de produtor com CPF.' })
+    const conta = typeof b.conta === 'string' && b.conta ? b.conta : null
+    const alvo = destino({ conta, documento })
+    if (alvo.erro) return res.status(alvo.erro).json({ error: alvo.mensagem })
+    const dono = alvo.db.prepare('SELECT id,cpf FROM producers WHERE cpf=?').get(documento)
+    if (!dono) return res.status(404).json({ error: 'Produtor ainda não cadastrado nesta empresa.' })
+    let conteudo
+    try { conteudo = abrirPacote(segredo(), b.pacote) } catch { return res.status(422).json({ error: 'Pacote do certificado inválido.' }) }
+    const salvo = storeCertificate(alvo.db, dono, Buffer.from(String(conteudo.pfx || ''), 'base64'), String(conteudo.senha ?? ''), b.uf)
+    if (salvo.error) return res.status(422).json({ error: salvo.error })
+    res.json({ resultado: 'certificado guardado', valido_ate: salvo.valid_until })
+  })
+
   // Produtor cadastrado no Emissor: aparece aqui na hora (nome, CPF e endereço do emitente).
   // Se já existir, só completa o endereço que estiver vazio: o cadastro principal é este.
   app.post('/api/integracao/emissor/produtor', (req, res) => {

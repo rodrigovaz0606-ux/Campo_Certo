@@ -159,6 +159,7 @@ export function Conference({ data }) {
     [selected, setSelected] = useState([]),
     [bulkBusy, setBulkBusy] = useState(false),
     [bulkError, setBulkError] = useState(""),
+    [bulkMessage, setBulkMessage] = useState(""),
     [pendingDelete, setPendingDelete] = useState(null),
     [showManual, setShowManual] = useState(false),
     [manualBusy, setManualBusy] = useState(false),
@@ -211,10 +212,18 @@ export function Conference({ data }) {
   const visibleRows = useMemo(() => filteredRows.slice((tablePage - 1) * rowsPerPage, tablePage * rowsPerPage), [filteredRows, tablePage]);
   const selectedSet = useMemo(() => new Set(selected), [selected]);
   const participantLabelsById = useMemo(() => new Map(data.participants.map(item => [Number(item.id), `${item.name} — ${item.document}`])), [data.participants]);
+  // Filtro da coluna Participante: só quem aparece nas notas carregadas (produtor, fazenda e período escolhidos).
+  const rowParticipants = useMemo(() => {
+    const names = new Map(data.participants.map(item => [Number(item.id), item.name]));
+    const found = new Map();
+    for (const row of rows) if (row.participant_id) found.set(Number(row.participant_id), row.participant_name || names.get(Number(row.participant_id)) || `Participante ${row.participant_id}`);
+    return [...found].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
+  }, [rows, data.participants]);
   const participantChoices = useMemo(() => new Map(data.participants.map(item => [`${item.name} — ${item.document}`, item])), [data.participants]);
   useEffect(() => setTablePage(1), [producer, farm, ncmCategory, period, year, month, columnFilters, issueFilter]);
   useEffect(() => { setIssueFilter(""); setIssueIds(null); }, [producer, farm, ncmCategory, period, year, month]);
   useEffect(() => { if (tablePage > tablePages) setTablePage(tablePages); }, [tablePage, tablePages]);
+  useEffect(() => setColumnFilters(current => current.participant_id ? { ...current, participant_id: "" } : current), [producer]);
   const setColumnFilter = (key, value) => setColumnFilters(current => ({ ...current, [key]: value }));
   const hasColumnFilters = Object.values(columnFilters).some(Boolean) || Boolean(issueFilter);
   const clearColumnFilters = () => { setIssueFilter(""); setIssueIds(null); setColumnFilters({
@@ -418,6 +427,25 @@ export function Conference({ data }) {
     } catch (error) { setBulkError(error.message); }
     finally { setBulkBusy(false); }
   };
+  useEffect(() => { if (selected.length) setBulkMessage(""); }, [selected.length]);
+  useEffect(() => setBulkMessage(""), [producer, farm, year, month, period]);
+  // Salva de uma vez as notas selecionadas, com o que foi editado na grade, e marca como conferidas.
+  const saveSelected = async () => {
+    setBulkBusy(true); setBulkError(""); setBulkMessage("");
+    const chosen = rows.filter(row => selectedSet.has(row.id));
+    const failures = [];
+    let saved = 0;
+    for (let index = 0; index < chosen.length; index += 5) {
+      await Promise.all(chosen.slice(index, index + 5).map(async row => {
+        try { await save(row, 1); saved++; }
+        catch (error) { failures.push(`${row.invoice_number || row.id}: ${error.message}`); }
+      }));
+    }
+    if (saved) setBulkMessage(`${saved} nota(s) salva(s) como conferida(s).`);
+    if (failures.length) setBulkError(`${failures.length} não salva(s) — ${failures.slice(0, 3).join(" · ")}${failures.length > 3 ? " …" : ""}`);
+    else setSelected([]);
+    setBulkBusy(false);
+  };
   const removeSelected = async () => {
     setBulkBusy(true); setBulkError("");
     try {
@@ -500,11 +528,13 @@ export function Conference({ data }) {
       </div>
       {producer && selected.length > 0 && <div className="bulk-actions">
         <strong>{selected.length} nota(s) selecionada(s)</strong>
+        <button className="primary" disabled={bulkBusy} onClick={saveSelected}><CheckCircle2 />{bulkBusy ? "Salvando..." : "Salvar selecionadas"}</button>
         <button className="outline" disabled={bulkBusy} onClick={exportSelected}><Download />Exportar XMLs em ZIP</button>
         <button className="outline" disabled={bulkBusy} onClick={exportSelectedPdf}><FileText />Exportar DANFEs em PDF</button>
         <button className="bulk-delete" disabled={bulkBusy} onClick={() => setPendingDelete({ kind: "bulk" })}><Trash2 />Excluir selecionadas</button>
         {bulkError && <span className="error">{bulkError}</span>}
       </div>}
+      {bulkMessage && !selected.length && <div className="success bulk-saved"><CheckCircle2 />{bulkMessage}</div>}
       <div className="list-card conference">
         <div className="conference-grid-note">
           <span>Grade de conferência</span>
@@ -557,7 +587,7 @@ export function Conference({ data }) {
                   <th><input type="date" aria-label="Filtrar por data" value={columnFilters.issue_date} onChange={(e) => setColumnFilter("issue_date", e.target.value)} /></th>
                   <th><select aria-label="Filtrar por produtor" value={columnFilters.producer_id} onChange={(e) => setColumnFilter("producer_id", e.target.value)}><option value="">Todos</option>{data.producers.map((p) => <option value={p.id} key={p.id}>{p.name}</option>)}</select></th>
                   <th><input aria-label="Filtrar por movimentação" placeholder="Buscar..." value={columnFilters.movement} onChange={(e) => setColumnFilter("movement", e.target.value)} /></th>
-                  <th><select aria-label="Filtrar por participante" value={columnFilters.participant_id} onChange={(e) => setColumnFilter("participant_id", e.target.value)}><option value="">Todos</option><option value="unreported">Não informado</option>{data.participants.map((p) => <option value={p.id} key={p.id}>{p.name}</option>)}</select></th>
+                  <th><select aria-label="Filtrar por participante" value={columnFilters.participant_id} onChange={(e) => setColumnFilter("participant_id", e.target.value)}><option value="">Todos</option><option value="unreported">Não informado</option>{rowParticipants.map((p) => <option value={p.id} key={p.id}>{p.name}</option>)}</select></th>
                   <th><select aria-label="Filtrar por tipo de documento" value={columnFilters.document_type} onChange={(e) => setColumnFilter("document_type", e.target.value)}><option value="">Todos</option><option value="invoice">Nota fiscal</option><option value="payroll">Folha de pagamento</option><option value="contract">Contrato</option></select></th>
                   <th><input aria-label="Filtrar por número da nota" placeholder="Buscar..." value={columnFilters.invoice_number} onChange={(e) => setColumnFilter("invoice_number", e.target.value)} /></th>
                   <th><input aria-label="Filtrar por valor" inputMode="decimal" placeholder="Buscar..." value={columnFilters.amount} onChange={(e) => setColumnFilter("amount", e.target.value)} /></th>

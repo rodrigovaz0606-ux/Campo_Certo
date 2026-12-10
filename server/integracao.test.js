@@ -6,7 +6,9 @@ import path from 'node:path'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import Database from 'better-sqlite3'
-import { assinarPedido } from './integracao.js'
+import crypto from 'node:crypto'
+import forge from 'node-forge'
+import { assinarPedido, abrirPacote } from './integracao.js'
 
 const SEGREDO = 'segredo-de-teste-da-integracao-0123456789'
 
@@ -164,4 +166,63 @@ test('integração com o Emissor: produtor cadastrado no Emissor aparece aqui, s
   assert.equal((await enviar({ conta: 'sub-novo', documento: '55566677788', nome: 'X' })).status, 404)
   // CNPJ não entra.
   assert.equal((await enviar({ conta: null, documento: '12345678000195', nome: 'EMPRESA' })).status, 422)
+})
+
+
+// Certificado A1 de teste (como os da busca na SEFAZ) e o pacote cifrado que o Emissor manda.
+function pfxDoCpf(cpf, senha) {
+  const keys = forge.pki.rsa.generateKeyPair(1024)
+  const cert = forge.pki.createCertificate()
+  cert.publicKey = keys.publicKey
+  cert.serialNumber = String(Math.floor(Math.random() * 1e9))
+  cert.validity.notBefore = new Date(Date.now() - 86400000)
+  cert.validity.notAfter = new Date(Date.now() + 365 * 86400000)
+  cert.setSubject([{ name: 'commonName', value: `PRODUTOR TESTE:${cpf}` }, { name: 'countryName', value: 'BR' }])
+  cert.setIssuer(cert.subject.attributes)
+  cert.sign(keys.privateKey, forge.md.sha256.create())
+  return Buffer.from(forge.asn1.toDer(forge.pkcs12.toPkcs12Asn1(keys.privateKey, [cert], senha, { algorithm: '3des' })).getBytes(), 'binary')
+}
+function cifrarPacote(secret, conteudo) {
+  const chave = crypto.createHmac('sha256', secret).update('certificado-a1').digest()
+  const nonce = crypto.randomBytes(12)
+  const cifra = crypto.createCipheriv('aes-256-gcm', chave, nonce)
+  const corpo = Buffer.concat([cifra.update(JSON.stringify(conteudo)), cifra.final()])
+  return Buffer.concat([nonce, corpo, cifra.getAuthTag()]).toString('base64')
+}
+
+test('integração com o Emissor: certificado do produtor chega cifrado e vale para a busca na SEFAZ', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'campo-integracao-cert-'))
+  const app = await start(dir, { INTEGRACAO_EMISSOR_SEGREDO: SEGREDO })
+  t.after(async () => { await app.stop(); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }) })
+  const call = async (endpoint, token, { method = 'GET', body } = {}) => {
+    const response = await fetch(`${app.url}/api${endpoint}`, { method, headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: body && JSON.stringify(body) })
+    return { status: response.status, data: await response.json().catch(() => null) }
+  }
+  const enviar = async pedido => {
+    const corpo = JSON.stringify(pedido), hora = Math.floor(Date.now() / 1000)
+    const r = await fetch(`${app.url}/api/integracao/emissor/certificado`, { method: 'POST', body: corpo, headers: { 'Content-Type': 'application/json', 'X-Integracao-Hora': String(hora), 'X-Integracao-Assinatura': assinarPedido(SEGREDO, hora, Buffer.from(corpo)) } })
+    return { status: r.status, data: await r.json().catch(() => null) }
+  }
+  const admin = (await call('/auth/register', null, { method: 'POST', body: { name: 'Admin', email: 'admin@t.local', password: 'teste123' } })).data.token
+  const pacote = (cpf, senha = 'senha123') => cifrarPacote(SEGREDO, { pfx: pfxDoCpf(cpf, senha).toString('base64'), senha })
+
+  // Produtor ainda não chegou: o Emissor tenta de novo depois.
+  assert.equal((await enviar({ conta: null, documento: CPF, uf: 'GO', pacote: pacote(CPF) })).status, 404)
+  const joao = (await call('/producers', admin, { method: 'POST', body: { name: 'Joao', cpf: CPF, address: 'Rua 1', address_number: '10', zip_code: '76530000', neighborhood: 'Centro' } })).data
+
+  // Certificado certo: guardado como pela tela (a busca na SEFAZ passa a ter certificado).
+  let r = await enviar({ conta: null, documento: CPF, uf: 'GO', pacote: pacote(CPF) })
+  assert.equal(r.status, 200, JSON.stringify(r.data))
+  const cert = (await call(`/producers/${joao.id}/certificate`, admin)).data
+  assert.equal(cert.holder_document, CPF)
+  assert.equal(cert.uf, 'GO')
+
+  // Certificado de outro CPF, pacote adulterado ou cifrado com outro segredo: recusados.
+  assert.match((await enviar({ conta: null, documento: CPF, pacote: pacote('99988877766') })).data.error, /diferente do CPF/)
+  const adulterado = Buffer.from(pacote(CPF), 'base64'); adulterado[20] ^= 1
+  assert.equal((await enviar({ conta: null, documento: CPF, pacote: adulterado.toString('base64') })).status, 422)
+  const outroSegredo = cifrarPacote('outro-segredo-qualquer-0123456789abcdef', { pfx: pfxDoCpf(CPF, 'x').toString('base64'), senha: 'x' })
+  assert.equal((await enviar({ conta: null, documento: CPF, pacote: outroSegredo })).status, 422)
+  // O pacote só abre com o segredo da integração.
+  assert.throws(() => abrirPacote('segredo-errado-0123456789abcdef0123456789', pacote(CPF)))
 })
