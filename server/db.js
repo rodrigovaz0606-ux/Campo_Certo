@@ -5,6 +5,7 @@ import crypto from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { parseInvoiceXml, classifyNcm, operationTypeFor } from './xml.js'
 import { ensureSefazTables } from './sefaz.js'
+import { removeAllManualCopies } from './duplicates.js'
 
 export const dataDir = path.resolve(process.env.DATA_DIR || path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'data'))
 const dir = dataDir
@@ -184,6 +185,10 @@ runOnce('operation-type-from-tpnf', () => {
     if (now !== before) save.run(now, row.id, before)
   }
 })
+
+// Mesma nota duas vezes (XML e lançamento manual): fica a do XML. Roda a cada início, é rápido e não repete nada.
+db.exec("CREATE INDEX IF NOT EXISTS idx_invoices_number_key ON invoices(producer_id, operation_type, upper(ltrim(trim(invoice_number),'0')))")
+removeAllManualCopies(db)
 
 return db
 }

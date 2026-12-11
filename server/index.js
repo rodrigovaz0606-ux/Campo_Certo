@@ -8,6 +8,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { registry as db, closeDatabases } from './tenancy.js'
 import { parseInvoiceXml, operationTypeFor } from './xml.js'
+import { findSameNote, removeManualCopies } from './duplicates.js'
 import { identityRoutes } from './identity.js'
 import { backupRoot, listBackups, runBackup, startBackupSchedule } from './backup.js'
 import { buildLcdpr, mergeSettings, farmLcdpr, defaultAccountant, LCDPR_LAYOUT_VERSION } from './lcdpr.js'
@@ -79,7 +80,11 @@ function invoiceImporter(database, producer, farmId = null) {
       const registration = cleanDocument(parties.producerStateRegistration)
       const inferredFarm = registration && findFarmByRegistration.get(producer.id, registration)
       const participantId = participantFromXml(database, parties.participantDocument, parties.participantName)
-      insert.run(producer.id, inferredFarm?.id || farmId, participantId, n.issueDate, n.invoiceNumber, n.amount, n.accessKey, n.issuerName, filename, xml, parties.operationType, n.ncmCodes.join(', '), n.ncmCategory, contentHash, registration || null, n.ncmCategory === 'cattle' ? n.cattleQuantity : null)
+      database.transaction(() => {
+        const info = insert.run(producer.id, inferredFarm?.id || farmId, participantId, n.issueDate, n.invoiceNumber, n.amount, n.accessKey, n.issuerName, filename, xml, parties.operationType, n.ncmCodes.join(', '), n.ncmCategory, contentHash, registration || null, n.ncmCategory === 'cattle' ? n.cattleQuantity : null)
+        // O lançamento manual da mesma nota sai: fica a do XML.
+        removeManualCopies(database, info.lastInsertRowid)
+      })()
       return 'imported'
     } catch { return `${filename}: XML inválido` }
   }
@@ -393,6 +398,8 @@ app.post('/api/invoices/manual', (req, res) => {
   if (!['invoice','payroll','contract'].includes(documentType)) return res.status(400).json({ error: 'Selecione um tipo de arquivo válido.' })
   if (!['cattle','soy','fuel','other'].includes(ncmCategory)) return res.status(400).json({ error: 'Selecione uma classificação válida.' })
   if (cattleQuantity != null && (!Number.isInteger(cattleQuantity) || cattleQuantity < 0)) return res.status(400).json({ error: 'A quantidade de gado deve ser um número inteiro igual ou maior que zero.' })
+  const twin = findSameNote(req.db, { producerId, operationType, number: invoiceNumber, amount, participantId })
+  if (twin) return res.status(409).json({ error: `Esta nota já está lançada para o produtor (nº ${twin.invoice_number}, ${twin.is_manual ? 'lançamento manual' : 'importada do XML'}). Não é possível lançar a mesma nota duas vezes.` })
   const normalizedCategory = documentType === 'invoice' ? ncmCategory : 'other'
   const normalizedQuantity = documentType === 'invoice' ? cattleQuantity : null
   const movement = String(req.body.movement ?? '').trim().slice(0, 80) || null
@@ -520,6 +527,9 @@ app.put('/api/invoices/:id', (req, res) => {
   const cattleQuantity = category === 'cattle' && req.body.cattle_quantity !== '' && req.body.cattle_quantity != null ? Number(req.body.cattle_quantity) : null
   if (cattleQuantity != null && (!Number.isInteger(cattleQuantity) || cattleQuantity < 0)) return res.status(400).json({ error: 'A quantidade de gado deve ser um número inteiro igual ou maior que zero.' })
   const operationType = operation_type
+  const current = req.db.prepare('SELECT original_filename FROM invoices WHERE id=?').get(req.params.id)
+  const twin = findSameNote(req.db, { producerId: Number(producer_id), operationType, number: invoice_number, amount: Number(amount) || 0, participantId: participant_id || null, exceptId: Number(req.params.id), originalFilename: current?.original_filename })
+  if (twin) return res.status(409).json({ error: `Já existe outra nota igual para o produtor (nº ${twin.invoice_number}, ${twin.is_manual ? 'lançamento manual' : 'importada do XML'}). Exclua a repetida em vez de salvar as duas.` })
   const isReviewed = req.body.is_reviewed === 0 || req.body.is_reviewed === false ? 0 : 1
   req.db.prepare('UPDATE invoices SET issue_date=?,producer_id=?,farm_id=?,participant_id=?,invoice_number=?,amount=?,operation_type=?,ncm_category=?,cattle_quantity=?,is_reviewed=?,document_type=?,movement=? WHERE id=?').run(issue_date||null,producer_id,farm_id||null,participant_id||null,invoice_number,Number(amount)||0,operationType,category,cattleQuantity,isReviewed,documentType,movement,req.params.id)
   res.json({ ok: true, is_reviewed: isReviewed })
