@@ -61,6 +61,12 @@ test('a mesma nota não fica duas vezes: o XML substitui o lançamento manual e 
   rows = await list()
   assert.equal(rows.filter(row => row.invoice_number.replace(/^0+/, '') === '500').length, 2)
 
+  // Sem fornecedor no manual e um ano antes da nota: é outra nota, fica.
+  assert.equal((await manual({ invoice_number: '700', amount: 190, issue_date: '2024-03-01' })).status, 201)
+  assert.equal((await importXml(xml(700, '190.00'))).data.imported, 1)
+  rows = await list()
+  assert.equal(rows.filter(row => row.invoice_number === '700').length, 2)
+
   // Editar um lançamento para virar cópia de uma nota existente também é recusado.
   const other = rows.find(row => row.invoice_number === '124')
   const edit = await call(`/invoices/${other.id}`, token, { method: 'PUT', body: { ...other, invoice_number: '123', amount: 1000 } })

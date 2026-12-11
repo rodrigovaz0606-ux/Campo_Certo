@@ -398,7 +398,7 @@ app.post('/api/invoices/manual', (req, res) => {
   if (!['invoice','payroll','contract'].includes(documentType)) return res.status(400).json({ error: 'Selecione um tipo de arquivo válido.' })
   if (!['cattle','soy','fuel','other'].includes(ncmCategory)) return res.status(400).json({ error: 'Selecione uma classificação válida.' })
   if (cattleQuantity != null && (!Number.isInteger(cattleQuantity) || cattleQuantity < 0)) return res.status(400).json({ error: 'A quantidade de gado deve ser um número inteiro igual ou maior que zero.' })
-  const twin = findSameNote(req.db, { producerId, operationType, number: invoiceNumber, amount, participantId })
+  const twin = findSameNote(req.db, { producerId, operationType, number: invoiceNumber, amount, participantId, issueDate })
   if (twin) return res.status(409).json({ error: `Esta nota já está lançada para o produtor (nº ${twin.invoice_number}, ${twin.is_manual ? 'lançamento manual' : 'importada do XML'}). Não é possível lançar a mesma nota duas vezes.` })
   const normalizedCategory = documentType === 'invoice' ? ncmCategory : 'other'
   const normalizedQuantity = documentType === 'invoice' ? cattleQuantity : null
@@ -528,7 +528,7 @@ app.put('/api/invoices/:id', (req, res) => {
   if (cattleQuantity != null && (!Number.isInteger(cattleQuantity) || cattleQuantity < 0)) return res.status(400).json({ error: 'A quantidade de gado deve ser um número inteiro igual ou maior que zero.' })
   const operationType = operation_type
   const current = req.db.prepare('SELECT original_filename FROM invoices WHERE id=?').get(req.params.id)
-  const twin = findSameNote(req.db, { producerId: Number(producer_id), operationType, number: invoice_number, amount: Number(amount) || 0, participantId: participant_id || null, exceptId: Number(req.params.id), originalFilename: current?.original_filename })
+  const twin = findSameNote(req.db, { producerId: Number(producer_id), operationType, number: invoice_number, amount: Number(amount) || 0, participantId: participant_id || null, issueDate: issue_date || '', exceptId: Number(req.params.id), originalFilename: current?.original_filename })
   if (twin) return res.status(409).json({ error: `Já existe outra nota igual para o produtor (nº ${twin.invoice_number}, ${twin.is_manual ? 'lançamento manual' : 'importada do XML'}). Exclua a repetida em vez de salvar as duas.` })
   const isReviewed = req.body.is_reviewed === 0 || req.body.is_reviewed === false ? 0 : 1
   req.db.prepare('UPDATE invoices SET issue_date=?,producer_id=?,farm_id=?,participant_id=?,invoice_number=?,amount=?,operation_type=?,ncm_category=?,cattle_quantity=?,is_reviewed=?,document_type=?,movement=? WHERE id=?').run(issue_date||null,producer_id,farm_id||null,participant_id||null,invoice_number,Number(amount)||0,operationType,category,cattleQuantity,isReviewed,documentType,movement,req.params.id)
