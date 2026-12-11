@@ -133,3 +133,4 @@
 .bulk-saved{margin-bottom:16px}.bulk-actions .primary{display:flex;align-items:center;gap:7px;padding:10px 15px}.bulk-actions .primary svg{width:17px}
 
 .conference th.sortable{padding:0}.conference th.sortable button{display:flex;align-items:center;gap:5px;width:100%;padding:9px 10px;border:0;background:none;color:inherit;font:inherit;letter-spacing:inherit;text-transform:inherit;text-align:left;cursor:pointer}.conference th.sortable button:hover{background:#d9e4dc}.conference th.sortable svg{width:12px;height:12px;flex:none;opacity:.35}.conference th.sorted button{color:#174c36}.conference th.sorted svg{opacity:1}
+.ncm-category-select.swine,.ncm-category.swine{background:#fbe4ea;color:#8d2f4b}.ncm-category-select.sheep_goats,.ncm-category.sheep_goats{background:#efe9dc;color:#6b5528}.ncm-category-select.horses,.ncm-category.horses{background:#e6e4f4;color:#4a3f86}.ncm-category-select.other_animals,.ncm-category.other_animals{background:#e1f0ee;color:#245f58}

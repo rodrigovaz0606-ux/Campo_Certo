@@ -111,6 +111,21 @@ export function DanfePreview({ xml, close }) {
 // Movimentação: sugestões Receita/Despesa da fazenda, mas aceita qualquer descrição (Compras, Devolução de venda...).
 // Sem nada salvo, sugere pela operação: saída é receita, entrada é despesa.
 const MOVEMENT_OPTIONS = ["Receita da fazenda", "Despesa da fazenda"];
+// Classificações: as de animais são as mesmas espécies da ficha do Estoque de animais, e pedem a quantidade de cabeças.
+const NCM_OPTIONS = [
+  { value: "cattle", label: "Bovinos (gado)", ncm: "0102", account: "Bovinos" },
+  { value: "swine", label: "Suínos", ncm: "0103", account: "Suínos" },
+  { value: "sheep_goats", label: "Caprinos e ovinos", ncm: "0104", account: "Caprinos e Ovinos" },
+  { value: "horses", label: "Equinos, asininos e muares", ncm: "0101", account: "Equinos" },
+  { value: "other_animals", label: "Outros animais", ncm: "0105, 0106", account: "Animais" },
+  { value: "soy", label: "Soja", ncm: "1201", account: "Soja" },
+  { value: "fuel", label: "Combustível", ncm: "2710, 2711, 2207, 3826", account: "Combustível" },
+  { value: "other", label: "Outros" },
+];
+const ANIMAL_CATEGORIES = new Set(["cattle", "swine", "sheep_goats", "horses", "other_animals"]);
+const isAnimal = (category) => ANIMAL_CATEGORIES.has(category);
+const ncmLabel = (category) => (NCM_OPTIONS.find((option) => option.value === (category || "other")) || NCM_OPTIONS.at(-1)).label;
+const ncmOptions = NCM_OPTIONS.map((option) => <option value={option.value} key={option.value}>{option.label}</option>);
 const movementOf = (row) => row.movement || (row.operation_type === "incoming" ? MOVEMENT_OPTIONS[1] : MOVEMENT_OPTIONS[0]);
 
 export function ParticipantPicker({ participantId, participantName, choices, labelsById, onChoose }) {
@@ -140,7 +155,7 @@ export const conferenceIssues = [
   { key: "pending", tone: "warn", label: "não conferida(s)", help: "Notas que ainda não foram salvas como conferidas.", test: (row) => !row.is_reviewed },
   { key: "farm", tone: "warn", label: "sem fazenda", help: "Notas sem fazenda vinculada.", test: (row) => !row.farm_id },
   { key: "participant", tone: "warn", label: "sem participante", help: "Notas sem participante (cliente ou fornecedor).", test: (row) => !row.participant_id },
-  { key: "cattle", tone: "warn", label: "de gado sem quantidade", help: "Notas de gado sem a quantidade de cabeças (normalmente vendas por peso).", test: (row) => row.ncm_category === "cattle" && (row.cattle_quantity === null || row.cattle_quantity === undefined || row.cattle_quantity === "") },
+  { key: "cattle", tone: "warn", label: "de animais sem quantidade", help: "Notas de animais (bovinos, suínos, ovinos, equinos...) sem a quantidade de cabeças (normalmente vendas por peso).", test: (row) => isAnimal(row.ncm_category) && (row.cattle_quantity === null || row.cattle_quantity === undefined || row.cattle_quantity === "") },
   { key: "duplicate", tone: "danger", label: "possível(is) duplicada(s)", help: "Mesmo participante, número, valor e tipo aparecendo mais de uma vez (por exemplo, nota importada e também lançada à mão)." },
 ];
 
@@ -201,7 +216,7 @@ export function Conference({ data }) {
       && contains(Number(row.amount || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2 }), columnFilters.amount)
       && (!columnFilters.operation_type || (row.operation_type || "outgoing") === columnFilters.operation_type)
       && (!columnFilters.ncm_category || (row.ncm_category || "other") === columnFilters.ncm_category)
-      && contains(row.ncm_category === "cattle" ? row.cattle_quantity : "", columnFilters.cattle_quantity);
+      && contains(isAnimal(row.ncm_category) ? row.cattle_quantity : "", columnFilters.cattle_quantity);
   }), [rows, columnFilters, issueIds]);
   // Ordenação pelos cabeçalhos: 1º clique do menor para o maior, 2º do maior para o menor, 3º volta à ordem normal.
   // A ordem é calculada no clique (e quando chegam notas novas), não a cada digitação, para a linha não pular enquanto é editada.
@@ -221,8 +236,8 @@ export function Conference({ data }) {
       invoice_number: (row) => text(row.invoice_number).trim(),
       amount: (row) => Number(row.amount) || 0,
       operation_type: (row) => (row.operation_type || "outgoing") === "incoming" ? "Entrada" : "Saída",
-      ncm_category: (row) => ({ cattle: "Gado", soy: "Soja", fuel: "Combustível", other: "Outros" })[row.ncm_category || "other"],
-      cattle_quantity: (row) => row.ncm_category === "cattle" && row.cattle_quantity !== null && row.cattle_quantity !== "" ? Number(row.cattle_quantity) : null,
+      ncm_category: (row) => ncmLabel(row.ncm_category),
+      cattle_quantity: (row) => isAnimal(row.ncm_category) && row.cattle_quantity !== null && row.cattle_quantity !== "" ? Number(row.cattle_quantity) : null,
       export: (row) => row.is_manual ? 1 : 0
     }[sort.key];
     const compare = (a, b) => {
@@ -284,12 +299,9 @@ export function Conference({ data }) {
   const exportSpreadsheet = async () => {
     const { default: ExcelJS } = await import("exceljs");
     const documentTypes = { invoice: "1 - Nota fiscal", payroll: "2 - Folha de pagamento", contract: "3 - Contrato" };
-    const accounts = {
-      cattle: { incoming: "Compra de Bovinos", outgoing: "Venda de Bovinos" },
-      soy: { incoming: "Compra de Soja", outgoing: "Venda de Soja" },
-      fuel: { incoming: "Compra de Combustível", outgoing: "Venda de Combustível" },
-      other: { incoming: "Despesas da Fazenda", outgoing: "Outras receitas" },
-    };
+    const accounts = Object.fromEntries(NCM_OPTIONS.map((option) => [option.value, option.account
+      ? { incoming: `Compra de ${option.account}`, outgoing: `Venda de ${option.account}` }
+      : { incoming: "Despesas da Fazenda", outgoing: "Outras receitas" }]));
     const workbook = new ExcelJS.Workbook();
     workbook.creator = "Campo Certo";
     workbook.created = new Date();
@@ -480,19 +492,21 @@ export function Conference({ data }) {
   };
   useEffect(() => { if (selected.length) setBulkMessage(""); }, [selected.length]);
   useEffect(() => setBulkMessage(""), [producer, farm, year, month, period]);
-  // Salva de uma vez as notas selecionadas, com o que foi editado na grade, e marca como conferidas.
-  const saveSelected = async () => {
-    setBulkBusy(true); setBulkError(""); setBulkMessage("");
-    const chosen = rows.filter(row => selectedSet.has(row.id));
+  // Salva de uma vez as notas selecionadas, com o que foi editado na grade, e marca como conferidas
+  // (ou, com reviewed = 0, volta todas para pendente).
+  const saveSelected = async (reviewed = 1) => {
+    setBulkBusy(reviewed ? "save" : "unreview"); setBulkError(""); setBulkMessage("");
+    const chosen = rows.filter(row => selectedSet.has(row.id) && (reviewed || row.is_reviewed));
     const failures = [];
     let saved = 0;
     for (let index = 0; index < chosen.length; index += 5) {
       await Promise.all(chosen.slice(index, index + 5).map(async row => {
-        try { await save(row, 1); saved++; }
+        try { await save(row, reviewed); saved++; }
         catch (error) { failures.push(`${row.invoice_number || row.id}: ${error.message}`); }
       }));
     }
-    if (saved) setBulkMessage(`${saved} nota(s) salva(s) como conferida(s).`);
+    if (saved) setBulkMessage(reviewed ? `${saved} nota(s) salva(s) como conferida(s).` : `${saved} nota(s) desmarcada(s), voltaram para pendente.`);
+    if (!chosen.length && !reviewed) setBulkMessage("Nenhuma das notas selecionadas estava conferida.");
     if (failures.length) setBulkError(`${failures.length} não salva(s) — ${failures.slice(0, 3).join(" · ")}${failures.length > 3 ? " …" : ""}`);
     else setSelected([]);
     setBulkBusy(false);
@@ -570,16 +584,14 @@ export function Conference({ data }) {
           Classificação NCM
           <select value={ncmCategory} onChange={(e) => setNcmCategory(e.target.value)}>
             <option value="">Todas as classificações</option>
-            <option value="cattle">Gado (0102)</option>
-            <option value="soy">Soja (1201)</option>
-            <option value="fuel">Combustível (2710, 2711, 2207, 3826)</option>
-            <option value="other">Outros</option>
+            {NCM_OPTIONS.map((option) => <option value={option.value} key={option.value}>{option.label}{option.ncm ? ` (${option.ncm})` : ""}</option>)}
           </select>
         </label>
       </div>
       {producer && selected.length > 0 && <div className="bulk-actions">
         <strong>{selected.length} nota(s) selecionada(s)</strong>
-        <button className="primary" disabled={bulkBusy} onClick={saveSelected}><CheckCircle2 />{bulkBusy ? "Salvando..." : "Salvar selecionadas"}</button>
+        <button className="primary" disabled={!!bulkBusy} onClick={() => saveSelected(1)}><CheckCircle2 />{bulkBusy === "save" ? "Salvando..." : "Salvar selecionadas"}</button>
+        <button className="outline" disabled={!!bulkBusy} title="Volta as notas selecionadas para pendente de conferência" onClick={() => saveSelected(0)}><X />{bulkBusy === "unreview" ? "Desmarcando..." : "Desmarcar selecionadas"}</button>
         <button className="outline" disabled={bulkBusy} onClick={exportSelected}><Download />Exportar XMLs em ZIP</button>
         <button className="outline" disabled={bulkBusy} onClick={exportSelectedPdf}><FileText />Exportar DANFEs em PDF</button>
         <button className="bulk-delete" disabled={bulkBusy} onClick={() => setPendingDelete({ kind: "bulk" })}><Trash2 />Excluir selecionadas</button>
@@ -629,7 +641,7 @@ export function Conference({ data }) {
                   <SortHeader name="amount" label="Valor" />
                   <SortHeader name="operation_type" label="Tipo" />
                   <SortHeader name="ncm_category" label="Classificação NCM" />
-                  <SortHeader name="cattle_quantity" label="Quantidade de gado" />
+                  <SortHeader name="cattle_quantity" label="Quantidade de animais" />
                   <SortHeader name="export" label="Exportação" />
                   <th>Ações</th>
                 </tr>
@@ -643,8 +655,8 @@ export function Conference({ data }) {
                   <th><input aria-label="Filtrar por número da nota" placeholder="Buscar..." value={columnFilters.invoice_number} onChange={(e) => setColumnFilter("invoice_number", e.target.value)} /></th>
                   <th><input aria-label="Filtrar por valor" inputMode="decimal" placeholder="Buscar..." value={columnFilters.amount} onChange={(e) => setColumnFilter("amount", e.target.value)} /></th>
                   <th><select aria-label="Filtrar por tipo" value={columnFilters.operation_type} onChange={(e) => setColumnFilter("operation_type", e.target.value)}><option value="">Todos</option><option value="incoming">Entrada</option><option value="outgoing">Saída</option></select></th>
-                  <th><select aria-label="Filtrar por classificação NCM" value={columnFilters.ncm_category} onChange={(e) => setColumnFilter("ncm_category", e.target.value)}><option value="">Todas</option><option value="cattle">Gado</option><option value="soy">Soja</option><option value="fuel">Combustível</option><option value="other">Outros</option></select></th>
-                  <th><input aria-label="Filtrar por quantidade de gado" inputMode="numeric" placeholder="Buscar..." value={columnFilters.cattle_quantity} onChange={(e) => setColumnFilter("cattle_quantity", e.target.value)} /></th>
+                  <th><select aria-label="Filtrar por classificação NCM" value={columnFilters.ncm_category} onChange={(e) => setColumnFilter("ncm_category", e.target.value)}><option value="">Todas</option>{ncmOptions}</select></th>
+                  <th><input aria-label="Filtrar por quantidade de animais" inputMode="numeric" placeholder="Buscar..." value={columnFilters.cattle_quantity} onChange={(e) => setColumnFilter("cattle_quantity", e.target.value)} /></th>
                   <th colSpan="2" className="filter-actions"><button type="button" onClick={clearColumnFilters} disabled={!hasColumnFilters}><X aria-hidden="true" />Limpar filtros</button></th>
                 </tr>
               </thead>
@@ -709,15 +721,12 @@ export function Conference({ data }) {
                       </select>
                     </td>
                     <td>
-                      <select className={`ncm-category-select ${r.ncm_category || "other"}`} title={r.ncm_codes || "NCM não informado"} value={r.ncm_category || "other"} onChange={(e) => setRows(current => current.map(row => row.id === r.id ? { ...row, ncm_category: e.target.value, cattle_quantity: e.target.value === "cattle" ? row.cattle_quantity : null, is_reviewed: 0 } : row))}>
-                        <option value="cattle">Gado</option>
-                        <option value="soy">Soja</option>
-                        <option value="fuel">Combustível</option>
-                        <option value="other">Outros</option>
+                      <select className={`ncm-category-select ${r.ncm_category || "other"}`} title={r.ncm_codes || "NCM não informado"} value={r.ncm_category || "other"} onChange={(e) => setRows(current => current.map(row => row.id === r.id ? { ...row, ncm_category: e.target.value, cattle_quantity: isAnimal(e.target.value) ? row.cattle_quantity : null, is_reviewed: 0 } : row))}>
+                        {ncmOptions}
                       </select>
                     </td>
                     <td>
-                      {r.ncm_category === "cattle" ? <input className="cattle-quantity" type="number" min="0" step="1" inputMode="numeric" placeholder="Quantidade" value={r.cattle_quantity ?? ""} onChange={(e) => update(r.id, "cattle_quantity", e.target.value)} /> : <span className="not-applicable">Não se aplica</span>}
+                      {isAnimal(r.ncm_category) ? <input className="cattle-quantity" type="number" min="0" step="1" inputMode="numeric" placeholder="Quantidade" value={r.cattle_quantity ?? ""} onChange={(e) => update(r.id, "cattle_quantity", e.target.value)} /> : <span className="not-applicable">Não se aplica</span>}
                     </td>
                     <td>{r.is_manual ? <div className="manual-cell"><span className="manual-badge">Manual</span><AttachmentsButton row={r} onChange={(id, count) => setRows(current => current.map(item => item.id === id ? { ...item, attachment_count: count } : item))} /></div> : <ExportMenu row={r} />}</td>
                     <td>
@@ -770,8 +779,8 @@ export function Conference({ data }) {
           <label>Número/identificação do documento<input required value={manual.invoice_number} onChange={(e) => setManual({ ...manual, invoice_number: e.target.value })} /></label>
           <label>Valor<CurrencyInput value={manual.amount} onValue={(amount) => setManual({ ...manual, amount })} /></label>
           <label>Tipo<select value={manual.operation_type} onChange={(e) => setManual({ ...manual, operation_type: e.target.value })}><option value="incoming">Entrada</option><option value="outgoing">Saída</option></select></label>
-          {manual.document_type === "invoice" && <label>Classificação<select value={manual.ncm_category} onChange={(e) => setManual({ ...manual, ncm_category: e.target.value, cattle_quantity: e.target.value === "cattle" ? manual.cattle_quantity : "" })}><option value="cattle">Gado</option><option value="soy">Soja</option><option value="fuel">Combustível</option><option value="other">Outros</option></select></label>}
-          {manual.document_type === "invoice" && manual.ncm_category === "cattle" && <label>Quantidade de gado<input type="number" min="0" step="1" required value={manual.cattle_quantity} onChange={(e) => setManual({ ...manual, cattle_quantity: e.target.value })} /></label>}
+          {manual.document_type === "invoice" && <label>Classificação<select value={manual.ncm_category} onChange={(e) => setManual({ ...manual, ncm_category: e.target.value, cattle_quantity: isAnimal(e.target.value) ? manual.cattle_quantity : "" })}>{ncmOptions}</select></label>}
+          {manual.document_type === "invoice" && isAnimal(manual.ncm_category) && <label>Quantidade de animais (cabeças)<input type="number" min="0" step="1" required value={manual.cattle_quantity} onChange={(e) => setManual({ ...manual, cattle_quantity: e.target.value })} /></label>}
           <label className="manual-files">Comprovantes (opcional)
             <input type="file" multiple accept={attachmentAccept} onChange={(e) => setManualFiles([...e.target.files])} />
             <small className="field-help">{manualFiles.length ? `${manualFiles.length} arquivo(s) selecionado(s)` : "PDF ou imagem, até 10 MB cada."}</small>

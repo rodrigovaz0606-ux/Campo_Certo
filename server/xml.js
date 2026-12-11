@@ -8,8 +8,22 @@ const first = value => Array.isArray(value) ? value[0] : value
 const fuelPrefixes = ['2710', '2711', '220710', '220720', '3826']
 const isFuelNcm = code => fuelPrefixes.some(prefix => code.startsWith(prefix))
 
+// Animais vivos (capítulo 01 da NCM), na ordem das espécies da ficha de movimentação de animais do IRPF.
+// A coluna cattle_quantity guarda a quantidade de cabeças de qualquer uma dessas classificações.
+export const animalCategories = {
+  cattle: { prefixes: ['0102'], species: 1, label: 'Bovinos e bufalinos' },
+  swine: { prefixes: ['0103'], species: 2, label: 'Suínos' },
+  sheep_goats: { prefixes: ['0104'], species: 3, label: 'Caprinos e ovinos' },
+  horses: { prefixes: ['0101'], species: 4, label: 'Asininos, equinos e muares' },
+  other_animals: { prefixes: ['0105', '0106'], species: 5, label: 'Outros animais' }
+}
+export const isAnimalCategory = category => Object.hasOwn(animalCategories, category)
+export const ncmCategories = [...Object.keys(animalCategories), 'soy', 'fuel', 'other']
+
 export function classifyNcm(codes) {
-  if (codes.some(code => code.startsWith('0102'))) return 'cattle'
+  for (const [category, { prefixes }] of Object.entries(animalCategories)) {
+    if (codes.some(code => prefixes.some(prefix => code.startsWith(prefix)))) return category
+  }
   if (codes.some(code => code.startsWith('1201'))) return 'soy'
   if (codes.some(isFuelNcm)) return 'fuel'
   return 'other'
@@ -27,11 +41,14 @@ export function operationTypeFor(invoiceType, producerIsIssuer) {
   return producerIsIssuer === issuerReceives ? 'incoming' : 'outgoing'
 }
 
-export function cattleHeadCount(details) {
+// Cabeças dos itens da espécie da nota (por padrão bovinos).
+export function cattleHeadCount(details, category = 'cattle') {
+  const prefixes = animalCategories[category]?.prefixes || []
   let total = 0, found = false
   for (const detail of details) {
     const prod = detail?.prod || {}
-    if (!String(first(prod.NCM) || '').replace(/\D/g, '').startsWith('0102')) continue
+    const ncm = String(first(prod.NCM) || '').replace(/\D/g, '')
+    if (!prefixes.some(prefix => ncm.startsWith(prefix))) continue
     const candidates = [[prod.uCom, prod.qCom], [prod.uTrib, prod.qTrib]]
     const match = candidates.find(([unit, quantity]) => headUnits.has(unitKey(first(unit))) && Number.isFinite(Number(first(quantity))))
     if (!match) return null
@@ -85,6 +102,6 @@ export function parseInvoiceXml(xml) {
     },
     ncmCodes,
     ncmCategory: classifyNcm(ncmCodes),
-    cattleQuantity: cattleHeadCount(details)
+    cattleQuantity: isAnimalCategory(classifyNcm(ncmCodes)) ? cattleHeadCount(details, classifyNcm(ncmCodes)) : null
   }
 }

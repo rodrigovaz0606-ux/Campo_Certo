@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import { fileURLToPath } from 'node:url'
-import { parseInvoiceXml, classifyNcm, operationTypeFor } from './xml.js'
+import { parseInvoiceXml, classifyNcm, operationTypeFor, isAnimalCategory } from './xml.js'
 import { ensureSefazTables } from './sefaz.js'
 import { removeAllManualCopies } from './duplicates.js'
 
@@ -167,6 +167,19 @@ runOnce('cattle-quantity-from-xml', () => {
   const save = db.prepare('UPDATE invoices SET cattle_quantity=? WHERE id=? AND cattle_quantity IS NULL')
   for (const row of rows) {
     try { const quantity = parseInvoiceXml(row.xml_content).cattleQuantity; if (quantity != null) save.run(quantity, row.id) } catch {}
+  }
+})
+// Suínos, ovinos/caprinos, equinos e outros animais ganharam classificação própria (antes ficavam em "Outros"):
+// reclassifica as notas do XML pelo NCM e preenche as cabeças.
+runOnce('ncm-category-animal-species', () => {
+  const rows = db.prepare("SELECT id,ncm_codes,xml_content,is_manual FROM invoices WHERE ncm_category='other' AND COALESCE(document_type,'invoice')='invoice' AND COALESCE(ncm_codes,'')<>''").all()
+  const save = db.prepare('UPDATE invoices SET ncm_category=?, cattle_quantity=COALESCE(cattle_quantity,?) WHERE id=?')
+  for (const row of rows) {
+    const category = classifyNcm(row.ncm_codes.split(/\D+/).filter(Boolean))
+    if (!isAnimalCategory(category)) continue
+    let quantity = null
+    try { if (!row.is_manual && row.xml_content) quantity = parseInvoiceXml(row.xml_content).cattleQuantity } catch {}
+    save.run(category, quantity, row.id)
   }
 })
 // Notas de entrada (tpNF=0) emitidas pelo comprador (frigorífico, cerealista) com o produtor como destinatário

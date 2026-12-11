@@ -7,7 +7,7 @@ import crypto from 'node:crypto'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { registry as db, closeDatabases } from './tenancy.js'
-import { parseInvoiceXml, operationTypeFor } from './xml.js'
+import { parseInvoiceXml, operationTypeFor, isAnimalCategory, ncmCategories, animalCategories } from './xml.js'
 import { findSameNote, removeManualCopies } from './duplicates.js'
 import { identityRoutes } from './identity.js'
 import { backupRoot, listBackups, runBackup, startBackupSchedule } from './backup.js'
@@ -81,7 +81,7 @@ function invoiceImporter(database, producer, farmId = null) {
       const inferredFarm = registration && findFarmByRegistration.get(producer.id, registration)
       const participantId = participantFromXml(database, parties.participantDocument, parties.participantName)
       database.transaction(() => {
-        const info = insert.run(producer.id, inferredFarm?.id || farmId, participantId, n.issueDate, n.invoiceNumber, n.amount, n.accessKey, n.issuerName, filename, xml, parties.operationType, n.ncmCodes.join(', '), n.ncmCategory, contentHash, registration || null, n.ncmCategory === 'cattle' ? n.cattleQuantity : null)
+        const info = insert.run(producer.id, inferredFarm?.id || farmId, participantId, n.issueDate, n.invoiceNumber, n.amount, n.accessKey, n.issuerName, filename, xml, parties.operationType, n.ncmCodes.join(', '), n.ncmCategory, contentHash, registration || null, isAnimalCategory(n.ncmCategory) ? n.cattleQuantity : null)
         // O lançamento manual da mesma nota sai: fica a do XML.
         removeManualCopies(database, info.lastInsertRowid)
       })()
@@ -388,7 +388,7 @@ app.post('/api/invoices/manual', (req, res) => {
   const operationType = req.body.operation_type
   const ncmCategory = req.body.ncm_category
   const documentType = req.body.document_type || 'invoice'
-  const cattleQuantity = ncmCategory === 'cattle' && req.body.cattle_quantity !== '' && req.body.cattle_quantity != null ? Number(req.body.cattle_quantity) : null
+  const cattleQuantity = isAnimalCategory(ncmCategory) && req.body.cattle_quantity !== '' && req.body.cattle_quantity != null ? Number(req.body.cattle_quantity) : null
   if (!req.db.prepare('SELECT id FROM producers WHERE id=?').get(producerId)) return res.status(400).json({ error: 'Selecione um produtor válido.' })
   if (farmId && !req.db.prepare('SELECT id FROM farms WHERE id=? AND producer_id=?').get(farmId, producerId)) return res.status(400).json({ error: 'A fazenda selecionada não pertence ao produtor.' })
   if (participantId && !req.db.prepare('SELECT id FROM participants WHERE id=?').get(participantId)) return res.status(400).json({ error: 'Selecione um participante válido.' })
@@ -396,8 +396,8 @@ app.post('/api/invoices/manual', (req, res) => {
   if (!Number.isFinite(amount) || amount < 0) return res.status(400).json({ error: 'Informe um valor válido para o lançamento.' })
   if (!['incoming','outgoing'].includes(operationType)) return res.status(400).json({ error: 'Selecione Entrada ou Saída para o lançamento.' })
   if (!['invoice','payroll','contract'].includes(documentType)) return res.status(400).json({ error: 'Selecione um tipo de arquivo válido.' })
-  if (!['cattle','soy','fuel','other'].includes(ncmCategory)) return res.status(400).json({ error: 'Selecione uma classificação válida.' })
-  if (cattleQuantity != null && (!Number.isInteger(cattleQuantity) || cattleQuantity < 0)) return res.status(400).json({ error: 'A quantidade de gado deve ser um número inteiro igual ou maior que zero.' })
+  if (!ncmCategories.includes(ncmCategory)) return res.status(400).json({ error: 'Selecione uma classificação válida.' })
+  if (cattleQuantity != null && (!Number.isInteger(cattleQuantity) || cattleQuantity < 0)) return res.status(400).json({ error: 'A quantidade de animais deve ser um número inteiro igual ou maior que zero.' })
   const twin = findSameNote(req.db, { producerId, operationType, number: invoiceNumber, amount, participantId, issueDate })
   if (twin) return res.status(409).json({ error: `Esta nota já está lançada para o produtor (nº ${twin.invoice_number}, ${twin.is_manual ? 'lançamento manual' : 'importada do XML'}). Não é possível lançar a mesma nota duas vezes.` })
   const normalizedCategory = documentType === 'invoice' ? ncmCategory : 'other'
@@ -482,11 +482,21 @@ app.get('/api/animal-stock', (req, res) => {
   if (!req.db.prepare('SELECT id FROM producers WHERE id=?').get(producerId)) return res.status(400).json({ error: 'Produtor inválido.' })
   if (farmId && !req.db.prepare('SELECT id FROM farms WHERE id=? AND producer_id=?').get(farmId, producerId)) return res.status(400).json({ error: 'A fazenda selecionada não pertence ao produtor.' })
   const saved = new Map(req.db.prepare('SELECT * FROM animal_stock WHERE producer_id=? AND farm_id=? AND year=?').all(producerId, farmId, year).map(row => [row.species_code, row]))
-  const referenceFilters = ["i.ncm_category='cattle'", "strftime('%Y',i.issue_date)=?", 'i.producer_id=?']; const referenceParams = [String(year), producerId]
+  // Quantidades das notas por espécie (cada classificação de animal da Conferência vai para a sua linha da ficha).
+  const categories = Object.keys(animalCategories)
+  const referenceFilters = [`i.ncm_category IN (${categories.map(() => '?').join(',')})`, "strftime('%Y',i.issue_date)=?", 'i.producer_id=?']; const referenceParams = [...categories, String(year), producerId]
   if (farmId) { referenceFilters.push(FARM_FILTER); referenceParams.push(farmId, farmId) }
-  const reference = req.db.prepare(`SELECT COALESCE(SUM(CASE WHEN i.operation_type='incoming' THEN i.cattle_quantity ELSE 0 END),0) acquisitions, COALESCE(SUM(CASE WHEN i.operation_type='outgoing' THEN i.cattle_quantity ELSE 0 END),0) sales, COUNT(CASE WHEN i.cattle_quantity IS NOT NULL THEN 1 END) informed_notes, COUNT(*) cattle_notes FROM invoices i WHERE ${referenceFilters.join(' AND ')}`).get(...referenceParams)
-  // Bovinos ainda sem ficha salva: aquisições e vendas já vêm das quantidades das notas.
-  const fromNotes = species => species.code === 1 && !saved.has(1) ? { acquisitions: reference.acquisitions, sales: reference.sales, from_notes: true } : {}
+  const bySpecies = {}
+  for (const row of req.db.prepare(`SELECT i.ncm_category category, COALESCE(SUM(CASE WHEN i.operation_type='incoming' THEN i.cattle_quantity ELSE 0 END),0) acquisitions, COALESCE(SUM(CASE WHEN i.operation_type='outgoing' THEN i.cattle_quantity ELSE 0 END),0) sales, COUNT(CASE WHEN i.cattle_quantity IS NOT NULL THEN 1 END) informed_notes, COUNT(*) notes FROM invoices i WHERE ${referenceFilters.join(' AND ')} GROUP BY i.ncm_category`).all(...referenceParams)) {
+    const code = animalCategories[row.category].species
+    const current = bySpecies[code] || { acquisitions: 0, sales: 0, informed_notes: 0, notes: 0 }
+    for (const key of Object.keys(current)) current[key] += row[key]
+    bySpecies[code] = current
+  }
+  const total = Object.values(bySpecies).reduce((sum, row) => ({ acquisitions: sum.acquisitions + row.acquisitions, sales: sum.sales + row.sales, informed_notes: sum.informed_notes + row.informed_notes, cattle_notes: sum.cattle_notes + row.notes }), { acquisitions: 0, sales: 0, informed_notes: 0, cattle_notes: 0 })
+  const reference = { ...total, by_species: bySpecies }
+  // Espécie ainda sem ficha salva: aquisições e vendas já vêm das quantidades das notas.
+  const fromNotes = species => bySpecies[species.code] && !saved.has(species.code) ? { acquisitions: bySpecies[species.code].acquisitions, sales: bySpecies[species.code].sales, from_notes: true } : {}
   res.json({ rows: animalSpecies.map(species => ({ ...species, initial_stock: 0, acquisitions: 0, births: 0, consumption_losses: 0, sales: 0, ...fromNotes(species), ...saved.get(species.code) })), reference })
 })
 app.put('/api/animal-stock', (req, res) => {
@@ -519,13 +529,13 @@ app.put('/api/invoices/:id', (req, res) => {
     if (!cpfMatches) return res.status(400).json({ error: 'O CPF do produtor não consta como emitente nem destinatário desta nota.' })
   }
   if (!['incoming','outgoing'].includes(operation_type)) return res.status(400).json({ error: 'Selecione Entrada ou Saída para a nota.' })
-  if (!['cattle','soy','fuel','other'].includes(ncm_category)) return res.status(400).json({ error: 'Selecione uma classificação NCM válida.' })
+  if (!ncmCategories.includes(ncm_category)) return res.status(400).json({ error: 'Selecione uma classificação NCM válida.' })
   const documentType = req.body.document_type || 'invoice'
   if (!['invoice','payroll','contract'].includes(documentType)) return res.status(400).json({ error: 'Tipo de documento inválido.' })
   const category = documentType === 'invoice' ? ncm_category : 'other'
   const movement = String(req.body.movement ?? '').trim().slice(0, 80) || null
-  const cattleQuantity = category === 'cattle' && req.body.cattle_quantity !== '' && req.body.cattle_quantity != null ? Number(req.body.cattle_quantity) : null
-  if (cattleQuantity != null && (!Number.isInteger(cattleQuantity) || cattleQuantity < 0)) return res.status(400).json({ error: 'A quantidade de gado deve ser um número inteiro igual ou maior que zero.' })
+  const cattleQuantity = isAnimalCategory(category) && req.body.cattle_quantity !== '' && req.body.cattle_quantity != null ? Number(req.body.cattle_quantity) : null
+  if (cattleQuantity != null && (!Number.isInteger(cattleQuantity) || cattleQuantity < 0)) return res.status(400).json({ error: 'A quantidade de animais deve ser um número inteiro igual ou maior que zero.' })
   const operationType = operation_type
   const current = req.db.prepare('SELECT original_filename FROM invoices WHERE id=?').get(req.params.id)
   const twin = findSameNote(req.db, { producerId: Number(producer_id), operationType, number: invoice_number, amount: Number(amount) || 0, participantId: participant_id || null, issueDate: issue_date || '', exceptId: Number(req.params.id), originalFilename: current?.original_filename })

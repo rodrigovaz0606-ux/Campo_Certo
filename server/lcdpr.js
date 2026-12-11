@@ -20,6 +20,10 @@ const nature = value => value < 0 ? 'N' : 'P'
 const documentTypes = { invoice: '1', contract: '4', payroll: '5' }
 const fallbackHistories = {
   cattle: { outgoing: 'Venda de bovinos', incoming: 'Compra de bovinos' },
+  swine: { outgoing: 'Venda de suínos', incoming: 'Compra de suínos' },
+  sheep_goats: { outgoing: 'Venda de caprinos e ovinos', incoming: 'Compra de caprinos e ovinos' },
+  horses: { outgoing: 'Venda de equinos', incoming: 'Compra de equinos' },
+  other_animals: { outgoing: 'Venda de animais', incoming: 'Compra de animais' },
   soy: { outgoing: 'Venda de soja', incoming: 'Compra de insumos' },
   fuel: { outgoing: 'Venda de combustível', incoming: 'Compra de combustível' },
   other: { outgoing: 'Receita da atividade rural', incoming: 'Despesa de custeio e investimento' },

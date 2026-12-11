@@ -22,6 +22,17 @@ test('conta as cabeças de gado pelas unidades da nota', () => {
   assert.equal(parseInvoiceXml(cattleXml([['01022990', 'UN', '3'], ['25181000', 'TON', '152.19']])).cattleQuantity, 3)
 })
 
+test('classifica suínos, ovinos/caprinos, equinos e outros animais e conta as cabeças de cada espécie', () => {
+  assert.equal(classifyNcm(['01031000']), 'swine')
+  assert.equal(classifyNcm(['01041011']), 'sheep_goats')
+  assert.equal(classifyNcm(['01012100']), 'horses')
+  assert.equal(classifyNcm(['01051110']), 'other_animals')
+  const swine = parseInvoiceXml(cattleXml([['01039100', 'CB', '120']]))
+  assert.equal(swine.ncmCategory, 'swine')
+  assert.equal(swine.cattleQuantity, 120)
+  assert.equal(parseInvoiceXml(cattleXml([['01012900', 'UN', '2'], ['23099090', 'KG', '40']])).cattleQuantity, 2)
+})
+
 test('não inventa quantidade quando o gado é vendido por peso', () => {
   assert.equal(parseInvoiceXml(cattleXml([['01022990', 'KG', '15400.50']])).cattleQuantity, null)
   assert.equal(parseInvoiceXml(cattleXml([['01022990', '@', '320']])).cattleQuantity, null)

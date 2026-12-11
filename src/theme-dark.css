@@ -315,3 +315,11 @@
 :root[data-theme="dark"] .account-menu button:hover:not(:disabled) { background: var(--accent-soft); }
 :root[data-theme="dark"] .conference th.sortable button:hover { background: var(--surface-3, #2a332e); }
 :root[data-theme="dark"] .conference th.sorted button { color: #d6e9a0; }
+:root[data-theme="dark"] .ncm-category.swine,
+:root[data-theme="dark"] .ncm-category-select.swine { background: #3a2229; color: #e0a9b8; }
+:root[data-theme="dark"] .ncm-category.sheep_goats,
+:root[data-theme="dark"] .ncm-category-select.sheep_goats { background: #332e22; color: #d3c09a; }
+:root[data-theme="dark"] .ncm-category.horses,
+:root[data-theme="dark"] .ncm-category-select.horses { background: #2a2740; color: #b9b1e6; }
+:root[data-theme="dark"] .ncm-category.other_animals,
+:root[data-theme="dark"] .ncm-category-select.other_animals { background: #1f3330; color: #9fd2c9; }

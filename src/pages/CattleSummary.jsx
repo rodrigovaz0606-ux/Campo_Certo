@@ -47,8 +47,11 @@ export function CattleSummary({ data }) {
     } catch (e) { setError(e.message); }
     finally { setSaving(false); }
   };
-  const useNotes = () => setRows(current => current.map(row => row.code === 1 ? { ...row, acquisitions: Number(reference.acquisitions || 0), sales: Number(reference.sales || 0), from_notes: true } : row));
-  const cattleRow = rows.find(row => row.code === 1);
+  // Quantidades das notas por espécie (classificação da nota na Conferência: bovinos, suínos, ovinos, equinos...).
+  const bySpecies = reference.by_species || {};
+  const speciesWithNotes = rows.filter(row => bySpecies[row.code]);
+  const useNotes = () => setRows(current => current.map(row => bySpecies[row.code] ? { ...row, acquisitions: Number(bySpecies[row.code].acquisitions || 0), sales: Number(bySpecies[row.code].sales || 0), from_notes: true } : row));
+  const filledFromNotes = rows.some(row => row.from_notes);
   const totalStock = rows.reduce((total, row) => total + finalStock(row), 0);
 
   return <>
@@ -93,7 +96,9 @@ export function CattleSummary({ data }) {
           <td className={finalStock(row) < 0 ? 'negative' : ''}><b>{finalStock(row).toLocaleString('pt-BR')}</b></td>
         </tr>)}</tbody>
       </table></div>}
-      <div className="animal-stock-reference"><div><b>Referência das notas de bovinos e bufalinos</b><span>Aquisições nas notas: {Number(reference.acquisitions || 0).toLocaleString('pt-BR')} · Vendas nas notas: {Number(reference.sales || 0).toLocaleString('pt-BR')} · {reference.informed_notes || 0} de {reference.cattle_notes || 0} notas com quantidade.</span></div><div className="animal-stock-reference-actions"><small>{cattleRow?.from_notes ? 'Aquisições e vendas da linha 1 preenchidas com as notas. Confira e salve.' : 'Use esta conferência como apoio ao preenchimento da linha 1.'}</small><button type="button" className="outline compact" disabled={loading} onClick={useNotes}>Usar quantidades das notas</button></div></div>
+      <div className="animal-stock-reference"><div><b>Referência das notas de animais</b>{speciesWithNotes.length
+        ? speciesWithNotes.map(row => { const notes = bySpecies[row.code]; return <span key={row.code}>{row.name}: aquisições {Number(notes.acquisitions || 0).toLocaleString('pt-BR')} · vendas {Number(notes.sales || 0).toLocaleString('pt-BR')} · {notes.informed_notes || 0} de {notes.notes || 0} notas com quantidade.</span>; })
+        : <span>Nenhuma nota de animais neste ano. Classifique as notas na Conferência (Bovinos, Suínos, Caprinos e ovinos, Equinos ou Outros animais).</span>}</div><div className="animal-stock-reference-actions"><small>{filledFromNotes ? 'Aquisições e vendas preenchidas com as notas. Confira e salve.' : 'Use as notas como apoio ao preenchimento de aquisições e vendas.'}</small><button type="button" className="outline compact" disabled={loading || !speciesWithNotes.length} onClick={useNotes}>Usar quantidades das notas</button></div></div>
       {error && <div className="error">{error}</div>}{message && <div className="success"><CheckCircle2 />{message}</div>}
       <div className="animal-stock-actions"><button className="primary compact" disabled={saving || loading} onClick={save}>{saving ? 'Salvando...' : 'Salvar movimentação'}</button></div>
     </section> : <div className="list-card"><Empty text="Selecione um produtor para preencher o estoque de animais." /></div>}
