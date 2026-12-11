@@ -313,3 +313,5 @@
 :root[data-theme="dark"] .account-menu button { color: var(--text); }
 :root[data-theme="dark"] .account-menu button svg { color: var(--accent); }
 :root[data-theme="dark"] .account-menu button:hover:not(:disabled) { background: var(--accent-soft); }
+:root[data-theme="dark"] .conference th.sortable button:hover { background: var(--surface-3, #2a332e); }
+:root[data-theme="dark"] .conference th.sorted button { color: #d6e9a0; }

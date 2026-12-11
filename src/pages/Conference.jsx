@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Plus, Trash2, FileText, CheckCircle2, X, Download, Eye, Filter } from "lucide-react";
+import { Plus, Trash2, FileText, CheckCircle2, X, Download, Eye, Filter, ArrowUp, ArrowDown, ArrowUpDown } from "lucide-react";
 import { money, maskIe } from "../format";
 import { api, invoiceXml } from "../api";
 import { CurrencyInput, Modal, ConfirmDialog, Empty, Loading, Spinner } from "../components";
@@ -155,6 +155,7 @@ export function Conference({ data }) {
     [years, setYears] = useState([]),
     [rows, setRows] = useState([]),
     [tablePage, setTablePage] = useState(1),
+    [sort, setSort] = useState({ key: "", dir: 1 }),
     [loading, setLoading] = useState(false),
     [selected, setSelected] = useState([]),
     [bulkBusy, setBulkBusy] = useState(false),
@@ -202,6 +203,56 @@ export function Conference({ data }) {
       && (!columnFilters.ncm_category || (row.ncm_category || "other") === columnFilters.ncm_category)
       && contains(row.ncm_category === "cattle" ? row.cattle_quantity : "", columnFilters.cattle_quantity);
   }), [rows, columnFilters, issueIds]);
+  // Ordenação pelos cabeçalhos: 1º clique do menor para o maior, 2º do maior para o menor, 3º volta à ordem normal.
+  // A ordem é calculada no clique (e quando chegam notas novas), não a cada digitação, para a linha não pular enquanto é editada.
+  const rowsRef = useRef(rows);
+  rowsRef.current = rows;
+  const rowIds = useMemo(() => rows.map((row) => row.id).join(","), [rows]);
+  const sortPosition = useMemo(() => {
+    if (!sort.key) return null;
+    const producerNames = new Map(data.producers.map((p) => [p.id, p.name]));
+    const text = (value) => String(value ?? "");
+    const valueOf = {
+      issue_date: (row) => text(row.issue_date),
+      producer: (row) => text(producerNames.get(row.producer_id)),
+      movement: (row) => movementOf(row),
+      participant: (row) => text(row.participant_name),
+      document_type: (row) => ({ invoice: "Nota fiscal", payroll: "Folha de pagamento", contract: "Contrato" })[row.document_type || "invoice"],
+      invoice_number: (row) => text(row.invoice_number).trim(),
+      amount: (row) => Number(row.amount) || 0,
+      operation_type: (row) => (row.operation_type || "outgoing") === "incoming" ? "Entrada" : "Saída",
+      ncm_category: (row) => ({ cattle: "Gado", soy: "Soja", fuel: "Combustível", other: "Outros" })[row.ncm_category || "other"],
+      cattle_quantity: (row) => row.ncm_category === "cattle" && row.cattle_quantity !== null && row.cattle_quantity !== "" ? Number(row.cattle_quantity) : null,
+      export: (row) => row.is_manual ? 1 : 0
+    }[sort.key];
+    const compare = (a, b) => {
+      const x = valueOf(a), y = valueOf(b);
+      const emptyX = x === null || x === "", emptyY = y === null || y === "";
+      if (emptyX || emptyY) return emptyX === emptyY ? 0 : emptyX ? 1 : -1; // vazios sempre no fim
+      const result = typeof x === "number" ? x - y : x.localeCompare(y, "pt-BR", { numeric: true, sensitivity: "base" });
+      return result * sort.dir;
+    };
+    return new Map([...rowsRef.current].sort((a, b) => compare(a, b) || a.id - b.id).map((row, index) => [row.id, index]));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sort, rowIds, data.producers]);
+  const sortedRows = useMemo(() => sortPosition
+    ? [...filteredRows].sort((a, b) => (sortPosition.get(a.id) ?? Infinity) - (sortPosition.get(b.id) ?? Infinity))
+    : filteredRows, [filteredRows, sortPosition]);
+  const sortBy = (key) => {
+    setSort((current) => current.key !== key ? { key, dir: 1 } : current.dir === 1 ? { key, dir: -1 } : { key: "", dir: 1 });
+    setTablePage(1);
+  };
+  const SortHeader = ({ name, label }) => {
+    const active = sort.key === name;
+    const Icon = !active ? ArrowUpDown : sort.dir === 1 ? ArrowUp : ArrowDown;
+    return (
+      <th className={`sortable${active ? " sorted" : ""}`} aria-sort={active ? (sort.dir === 1 ? "ascending" : "descending") : "none"}>
+        <button type="button" onClick={() => sortBy(name)} title={active ? (sort.dir === 1 ? "Do menor para o maior — clique para inverter" : "Do maior para o menor — clique para tirar a ordenação") : "Ordenar do menor para o maior"}>
+          {label}<Icon aria-hidden="true" />
+        </button>
+      </th>
+    );
+  };
   const totals = useMemo(() => filteredRows.reduce((sum, row) => {
     const key = row.operation_type === "incoming" ? "incoming" : "outgoing";
     sum[key] += Number(row.amount) || 0;
@@ -209,7 +260,7 @@ export function Conference({ data }) {
   }, { incoming: 0, outgoing: 0 }), [filteredRows]);
   const rowsPerPage = 40;
   const tablePages = Math.max(1, Math.ceil(filteredRows.length / rowsPerPage));
-  const visibleRows = useMemo(() => filteredRows.slice((tablePage - 1) * rowsPerPage, tablePage * rowsPerPage), [filteredRows, tablePage]);
+  const visibleRows = useMemo(() => sortedRows.slice((tablePage - 1) * rowsPerPage, tablePage * rowsPerPage), [sortedRows, tablePage]);
   const selectedSet = useMemo(() => new Set(selected), [selected]);
   const participantLabelsById = useMemo(() => new Map(data.participants.map(item => [Number(item.id), `${item.name} — ${item.document}`])), [data.participants]);
   // Filtro da coluna Participante: só quem aparece nas notas carregadas (produtor, fazenda e período escolhidos).
@@ -256,7 +307,7 @@ export function Conference({ data }) {
       { header: "Entrada R$", key: "cashIn", width: 18 },
       { header: "Saída R$", key: "cashOut", width: 18 },
     ];
-    filteredRows.forEach((row) => {
+    sortedRows.forEach((row) => {
       const operation = row.operation_type === "incoming" ? "incoming" : "outgoing";
       const amount = Number(row.amount) || 0;
       const categoryAccounts = accounts[row.ncm_category] || accounts.other;
@@ -569,17 +620,17 @@ export function Conference({ data }) {
                 </tr>
                 <tr>
                   <th className="select-cell"><input type="checkbox" aria-label="Selecionar todas as notas visíveis" checked={allVisibleSelected} onChange={toggleAll} /></th>
-                  <th>Data</th>
-                  <th>Produtor</th>
-                  <th>Movimentação</th>
-                  <th>Participante</th>
-                  <th>Documento</th>
-                  <th>Nº da nota</th>
-                  <th>Valor</th>
-                  <th>Tipo</th>
-                  <th>Classificação NCM</th>
-                  <th>Quantidade de gado</th>
-                  <th>Exportação</th>
+                  <SortHeader name="issue_date" label="Data" />
+                  <SortHeader name="producer" label="Produtor" />
+                  <SortHeader name="movement" label="Movimentação" />
+                  <SortHeader name="participant" label="Participante" />
+                  <SortHeader name="document_type" label="Documento" />
+                  <SortHeader name="invoice_number" label="Nº da nota" />
+                  <SortHeader name="amount" label="Valor" />
+                  <SortHeader name="operation_type" label="Tipo" />
+                  <SortHeader name="ncm_category" label="Classificação NCM" />
+                  <SortHeader name="cattle_quantity" label="Quantidade de gado" />
+                  <SortHeader name="export" label="Exportação" />
                   <th>Ações</th>
                 </tr>
                 <tr className="conference-column-filters">
