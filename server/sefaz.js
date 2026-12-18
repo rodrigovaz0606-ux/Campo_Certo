@@ -87,6 +87,22 @@ export function openCertificate(sealed, secret) {
 export function soapRequest(url, action, body, certificate, { timeout = 30000, extraAuthorities = [] } = {}) {
   const envelope = `<?xml version="1.0" encoding="utf-8"?><soap12:Envelope xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:soap12="http://www.w3.org/2003/05/soap-envelope"><soap12:Body>${body}</soap12:Body></soap12:Envelope>`
   return new Promise((resolve, reject) => {
+    // A promessa tem de resolver ou rejeitar uma única vez: a SEFAZ pode cortar a conexão no meio da
+    // resposta e disparar vários eventos (aborted, close, error) para a mesma requisição.
+    let settled = false
+    let overallTimer = null
+    const tooSlow = () => new Error('A SEFAZ demorou demais para responder. Tente novamente em alguns minutos.')
+    const connCut = () => new Error('A SEFAZ encerrou a conexão antes de terminar a resposta. Tente novamente.')
+    const finish = error => {
+      if (settled) return
+      settled = true
+      if (overallTimer) { clearTimeout(overallTimer); overallTimer = null }
+      if (error) reject(error); else resolve(resolvedText)
+    }
+    let resolvedText = ''
+    const succeed = text => { resolvedText = text; finish(null) }
+    const connError = error => finish(error.message.includes('SEFAZ') ? error : new Error(`Não foi possível conectar à SEFAZ (${error.code || error.message}).`))
+
     const request = https.request(url, {
       method: 'POST', key: certificate.keyPem, cert: certificate.certPem, timeout,
       ca: extraCa.length || extraAuthorities.length ? [...tls.rootCertificates, ...extraAuthorities, ...extraCa] : undefined,
@@ -96,13 +112,22 @@ export function soapRequest(url, action, body, certificate, { timeout = 30000, e
       response.on('data', chunk => chunks.push(chunk))
       response.on('end', () => {
         const text = Buffer.concat(chunks).toString('utf8')
-        if (response.statusCode >= 500 && !text.includes('Envelope')) return reject(new Error(`A SEFAZ respondeu com erro ${response.statusCode}. Tente mais tarde.`))
-        if (response.statusCode === 403) return reject(new Error('A SEFAZ recusou o certificado (403). Confira se é um certificado A1 válido do produtor.'))
-        resolve(text)
+        if (response.statusCode >= 500 && !text.includes('Envelope')) return finish(new Error(`A SEFAZ respondeu com erro ${response.statusCode}. Tente mais tarde.`))
+        if (response.statusCode === 403) return finish(new Error('A SEFAZ recusou o certificado (403). Confira se é um certificado A1 válido do produtor.'))
+        succeed(text)
       })
+      // A SEFAZ caiu no meio do corpo: sem isto a promessa ficava pendurada até a Cloudflare devolver 524/502.
+      response.on('error', connError)
+      response.on('aborted', () => finish(connCut()))
+      response.on('close', () => { if (!response.complete) finish(connCut()) })
     })
-    request.on('timeout', () => request.destroy(new Error('A SEFAZ demorou demais para responder. Tente novamente em alguns minutos.')))
-    request.on('error', error => reject(error.message.includes('SEFAZ') ? error : new Error(`Não foi possível conectar à SEFAZ (${error.code || error.message}).`)))
+
+    // Limite total abaixo dos 100 s da Cloudflare: evita a requisição pendurada mesmo sem evento de fim.
+    overallTimer = setTimeout(() => request.destroy(tooSlow()), timeout * 2)
+
+    request.on('timeout', () => request.destroy(tooSlow()))
+    request.on('error', connError)
+    request.on('close', () => finish(connCut()))
     request.end(envelope)
   })
 }

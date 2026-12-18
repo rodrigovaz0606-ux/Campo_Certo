@@ -10,7 +10,7 @@ import { once } from 'node:events'
 import forge from 'node-forge'
 import { DOMParser } from '@xmldom/xmldom'
 import { SignedXml } from 'xml-crypto'
-import { readCertificate, sealCertificate, openCertificate, signedAwarenessEvent } from './sefaz.js'
+import { readCertificate, sealCertificate, openCertificate, signedAwarenessEvent, soapRequest } from './sefaz.js'
 
 const CPF = '11122233344'
 const ACCESS_KEY = '52250301409655000180558900271115231143382855'
@@ -62,6 +62,28 @@ test('a ciência da operação sai com assinatura XML válida (conferida pelo xm
   const verifier2 = new SignedXml({ publicCert: forge.pki.certificateToPem(client.cert) })
   verifier2.loadSignature(new DOMParser().parseFromString(tampered, 'text/xml').getElementsByTagNameNS('http://www.w3.org/2000/09/xmldsig#', 'Signature')[0])
   assert.equal(verifier2.checkSignature(tampered), false)
+})
+
+test('soapRequest rejeita (não trava) quando a SEFAZ corta a conexão no meio da resposta', async t => {
+  const certificate = readCertificate(pfx, 'senha123')
+  // Servidor falso que promete um corpo maior do que envia e derruba o socket no meio da resposta.
+  const fake = https.createServer({ key: forge.pki.privateKeyToPem(server.key), cert: forge.pki.certificateToPem(server.cert), ca: forge.pki.certificateToPem(ca.cert), requestCert: true, rejectUnauthorized: true }, (req, res) => {
+    req.on('data', () => {})
+    req.on('end', () => {
+      res.writeHead(200, { 'Content-Type': 'application/soap+xml; charset=utf-8', 'Content-Length': '100000' })
+      res.write('<?xml version="1.0" encoding="utf-8"?><soap:Envelope><parte-da-resposta')
+      setTimeout(() => res.socket.destroy(), 30) // corta a conexão antes de terminar o corpo
+    })
+  })
+  fake.listen(0, '127.0.0.1')
+  await once(fake, 'listening')
+  t.after(() => fake.close())
+  const url = `https://127.0.0.1:${fake.address().port}`
+  // Sem a correção a promessa nunca resolvia nem rejeitava e a requisição ficava pendurada.
+  await assert.rejects(
+    soapRequest(url, 'acao', '<x/>', certificate, { timeout: 1000, extraAuthorities: [forge.pki.certificateToPem(ca.cert)] }),
+    /encerrou a conexão antes de terminar|demorou demais para responder|conectar à SEFAZ/,
+  )
 })
 
 const nfeXml = `<nfeProc xmlns="http://www.portalfiscal.inf.br/nfe" versao="4.00"><NFe><infNFe Id="NFe${ACCESS_KEY}" versao="4.00"><ide><nNF>27111523</nNF><dhEmi>2025-03-03T10:00:00-03:00</dhEmi><tpNF>1</tpNF></ide><emit><CNPJ>01409655000180</CNPJ><xNome>Agropecuária Fornecedora</xNome><IE>115058400</IE></emit><dest><CPF>${CPF}</CPF><xNome>Produtor Teste</xNome><IE>115052925</IE></dest><det nItem="1"><prod><NCM>31010000</NCM><uCom>UN</uCom><qCom>10</qCom></prod></det><total><ICMSTot><vNF>4500.00</vNF></ICMSTot></total></infNFe></NFe><protNFe><infProt><chNFe>${ACCESS_KEY}</chNFe></infProt></protNFe></nfeProc>`

@@ -35,7 +35,16 @@ function request(path, options) {
       let data = null;
       if (body) {
         try { data = JSON.parse(body); }
-        catch { data = { error: "O servidor retornou uma resposta inválida." }; }
+        catch {
+          // Corpo não-JSON costuma ser uma página de erro da Cloudflare (o site roda atrás de um túnel).
+          const message =
+            r.status === 524 || r.status === 504
+              ? "O servidor demorou demais para responder. Tente novamente em alguns minutos."
+              : r.status >= 500
+                ? `O servidor está fora do ar ou reiniciando (erro ${r.status}). Tente novamente em instantes.`
+                : `O servidor retornou uma resposta inválida (erro ${r.status}).`;
+          data = { error: message };
+        }
       }
       if (r.status === 401 && token) {
         localStorage.removeItem("token");
