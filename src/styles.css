@@ -126,6 +126,122 @@
 @media(max-width:720px){.animal-stock-head{align-items:flex-start;flex-direction:column}.animal-stock-total{text-align:left}.animal-stock-reference{flex-direction:column}.animal-stock-reference>small{text-align:left}.animal-stock-table-wrap{padding:12px}}
 .conference .unreview{height:30px;border:1px solid #dfb9b2;border-radius:6px;background:#fff3f0;color:#8d3d34;padding:7px 10px;font-weight:600;white-space:nowrap}.conference .unreview:hover{background:#9a352c;color:#fff}
 
+/* ============================================================
+   Caixa Rural — tema "THOTH" (claro + escuro), escopado em .caixa-rural.
+   Dashboard do livro-caixa: cards de totais, gráfico mensal e relatório.
+   ============================================================ */
+.caixa-rural{
+  --cr-card:#ffffff; --cr-border:#e6e9f1; --cr-ink:#1b2333; --cr-muted:#6b7488;
+  --cr-gold:#b5872f; --cr-gold-soft:#f6ecd4;
+  --cr-rev:#2f9e63; --cr-rev-soft:#e8f5ee;
+  --cr-exp:#cf8138; --cr-exp-soft:#fbeedf;
+  --cr-shadow:0 2px 14px rgba(23,35,61,.07);
+  --cr-backdrop:linear-gradient(180deg,#f4f6fb,#eef1f8);
+  margin:0 -38px; padding:14px 38px 60px; background:var(--cr-backdrop);
+}
+:root[data-theme="dark"] .caixa-rural{
+  --cr-card:#141d2b; --cr-border:#28334c; --cr-ink:#e8edf7; --cr-muted:#93a0ba;
+  --cr-gold:#e7c680; --cr-gold-soft:#2b2516;
+  --cr-rev:#55cf8d; --cr-rev-soft:#15291f;
+  --cr-exp:#e8a978; --cr-exp-soft:#2a2016;
+  --cr-shadow:0 16px 36px rgba(0,0,0,.40);
+  --cr-backdrop:radial-gradient(1100px 440px at 16% -14%,#17273f,#0c121d 62%);
+}
+/* Cabeçalho da tela */
+.caixa-rural .toolbar h1{color:var(--cr-ink)}
+.caixa-rural .toolbar p{color:var(--cr-muted)}
+.caixa-rural .eyebrow{color:var(--cr-gold)}
+/* Botões de ação */
+.caixa-rural .annual-summary-actions .outline.compact{background:var(--cr-card);border:1px solid var(--cr-border);color:var(--cr-ink);box-shadow:var(--cr-shadow);border-radius:11px}
+.caixa-rural .annual-summary-actions .outline.compact:hover{border-color:var(--cr-gold);color:var(--cr-gold)}
+.caixa-rural .annual-summary-actions .outline.compact svg{color:var(--cr-gold)}
+/* Filtros */
+.caixa-rural .filters{background:var(--cr-card);border:1px solid var(--cr-border);box-shadow:var(--cr-shadow);border-radius:16px}
+.caixa-rural .filters label{color:var(--cr-muted)}
+.caixa-rural .filters select{background:var(--cr-card);color:var(--cr-ink);border:1px solid var(--cr-border);border-radius:10px}
+.caixa-rural .filters select:focus{border-color:var(--cr-gold);box-shadow:0 0 0 3px var(--cr-gold-soft)}
+/* Cards de totais */
+.cr-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin:4px 0 18px}
+.cr-stat{position:relative;display:flex;align-items:center;gap:15px;background:var(--cr-card);border:1px solid var(--cr-border);border-radius:18px;padding:18px 20px;box-shadow:var(--cr-shadow);overflow:hidden}
+.cr-stat::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--cr-gold)}
+.cr-stat-rev::before{background:var(--cr-rev)} .cr-stat-exp::before{background:var(--cr-exp)} .cr-stat-bal::before{background:var(--cr-gold)}
+.cr-stat-icon{flex:none;width:48px;height:48px;border-radius:13px;display:grid;place-items:center}
+.cr-stat-rev .cr-stat-icon{background:var(--cr-rev-soft);color:var(--cr-rev)}
+.cr-stat-exp .cr-stat-icon{background:var(--cr-exp-soft);color:var(--cr-exp)}
+.cr-stat-bal .cr-stat-icon{background:var(--cr-gold-soft);color:var(--cr-gold)}
+.cr-stat-icon svg{width:23px}
+.cr-stat-label{display:block;font-size:12px;font-weight:600;color:var(--cr-muted)}
+.cr-stat-value{display:block;font-family:'Fraunces',serif;font-size:27px;line-height:1.1;color:var(--cr-ink);margin:3px 0 2px;font-variant-numeric:tabular-nums}
+.cr-stat-note{display:block;font-size:11px;color:var(--cr-muted)}
+/* Gráfico mensal */
+.cr-chart{background:var(--cr-card);border:1px solid var(--cr-border);border-radius:18px;box-shadow:var(--cr-shadow);padding:20px 24px 22px;margin-bottom:18px}
+.cr-chart-head{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:20px}
+.cr-chart-head h3{display:flex;align-items:center;gap:9px;margin:0;font-family:'Fraunces',serif;font-size:19px;color:var(--cr-ink)}
+.cr-chart-head h3 svg{width:19px;color:var(--cr-gold)}
+.cr-legend{display:flex;gap:18px;font-size:12px;color:var(--cr-muted)}
+.cr-legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;vertical-align:middle}
+.cr-legend .cr-dot-rev{background:var(--cr-rev)} .cr-legend .cr-dot-exp{background:var(--cr-exp)}
+.cr-bars{display:flex;align-items:flex-end;gap:10px;height:210px}
+.cr-bar-group{position:relative;flex:1;display:flex;flex-direction:column;align-items:center;gap:9px;height:100%;outline:none}
+.cr-bar-pair{flex:1;display:flex;align-items:flex-end;justify-content:center;gap:5px;width:100%}
+.cr-bar{width:44%;max-width:17px;min-height:3px;border-radius:5px 5px 0 0;transition:height .55s cubic-bezier(.22,1,.36,1),filter .15s}
+.cr-bar-rev{background:linear-gradient(180deg,var(--cr-rev),color-mix(in srgb,var(--cr-rev) 55%,transparent))}
+.cr-bar-exp{background:linear-gradient(180deg,var(--cr-exp),color-mix(in srgb,var(--cr-exp) 55%,transparent))}
+.cr-bar-group:hover .cr-bar,.cr-bar-group:focus-visible .cr-bar{filter:brightness(1.08)}
+.cr-bar-label{font-size:10px;color:var(--cr-muted);text-transform:uppercase;letter-spacing:.05em}
+.cr-bar-tip{position:absolute;bottom:calc(100% + 6px);left:50%;transform:translateX(-50%);white-space:nowrap;background:var(--cr-ink);color:var(--cr-card);font-size:11px;padding:6px 9px;border-radius:7px;opacity:0;pointer-events:none;transition:opacity .15s;z-index:3;box-shadow:0 6px 18px rgba(0,0,0,.25)}
+.cr-bar-group:hover .cr-bar-tip,.cr-bar-group:focus-visible .cr-bar-tip{opacity:1}
+/* Relatório (cartão + tabela) no tema */
+.caixa-rural .annual-report{background:var(--cr-card);border:1px solid var(--cr-border);box-shadow:var(--cr-shadow);border-radius:18px}
+.caixa-rural .annual-report-head{background:transparent;border-bottom:1px solid var(--cr-border)}
+.caixa-rural .annual-report-head div span{color:var(--cr-ink)}
+.caixa-rural .annual-report-head div small{color:var(--cr-muted)}
+.caixa-rural .annual-report-badge{background:var(--cr-gold-soft);color:var(--cr-gold)}
+.caixa-rural .annual-report-identification{color:var(--cr-ink)}
+.caixa-rural .annual-report-generated{border-bottom-color:var(--cr-border)}
+.caixa-rural .annual-report-generated span{color:var(--cr-muted)}
+.caixa-rural .annual-report-details p>span{color:var(--cr-muted)}
+.caixa-rural .annual-table{border-color:var(--cr-border)}
+.caixa-rural .annual-table th,.caixa-rural .annual-table td{border-color:var(--cr-border)}
+.caixa-rural .annual-table thead th{background:var(--cr-gold-soft);color:var(--cr-gold)}
+.caixa-rural .annual-table tbody th{background:transparent;color:var(--cr-muted)}
+.caixa-rural .annual-table tbody td{background:var(--cr-card);color:var(--cr-ink)}
+.caixa-rural .annual-table tbody tr:nth-child(even) td{background:color-mix(in srgb,var(--cr-card) 92%,var(--cr-muted))}
+.caixa-rural .annual-table tfoot th,.caixa-rural .annual-table tfoot td{background:var(--cr-gold-soft);color:var(--cr-ink);font-weight:800}
+.caixa-rural .annual-report-note{background:transparent;border-top-color:var(--cr-border);color:var(--cr-muted)}
+@media(max-width:900px){.cr-stats{grid-template-columns:1fr}}
+@media(max-width:720px){.caixa-rural{margin:0 -15px;padding:12px 15px 40px}.cr-bars{height:170px;gap:5px}.cr-bar-label{font-size:8px}}
+
+/* Caixa Rural — overrides do tema escuro (especificidade maior que o theme-dark.css global) */
+:root[data-theme="dark"] .caixa-rural .toolbar h1{color:var(--cr-ink)}
+:root[data-theme="dark"] .caixa-rural .toolbar p{color:var(--cr-muted)}
+:root[data-theme="dark"] .caixa-rural .eyebrow{color:var(--cr-gold)}
+:root[data-theme="dark"] .caixa-rural .filters{background:var(--cr-card);border-color:var(--cr-border);box-shadow:var(--cr-shadow)}
+:root[data-theme="dark"] .caixa-rural .filters label{color:var(--cr-muted)}
+:root[data-theme="dark"] .caixa-rural .filters select{background:var(--cr-card);color:var(--cr-ink);border-color:var(--cr-border)}
+:root[data-theme="dark"] .caixa-rural .filters select:focus{border-color:var(--cr-gold);box-shadow:0 0 0 3px var(--cr-gold-soft)}
+:root[data-theme="dark"] .caixa-rural .annual-summary-actions .outline.compact{background:var(--cr-card);border-color:var(--cr-border);color:var(--cr-ink)}
+:root[data-theme="dark"] .caixa-rural .annual-summary-actions .outline.compact:hover{border-color:var(--cr-gold);color:var(--cr-gold)}
+:root[data-theme="dark"] .caixa-rural .annual-summary-actions .outline.compact svg{color:var(--cr-gold)}
+:root[data-theme="dark"] .caixa-rural .annual-report{background:var(--cr-card);border-color:var(--cr-border);box-shadow:var(--cr-shadow)}
+:root[data-theme="dark"] .caixa-rural .annual-report-head{background:transparent;border-bottom-color:var(--cr-border)}
+:root[data-theme="dark"] .caixa-rural .annual-report-head div span{color:var(--cr-ink)}
+:root[data-theme="dark"] .caixa-rural .annual-report-head div small{color:var(--cr-muted)}
+:root[data-theme="dark"] .caixa-rural .annual-report-badge{background:var(--cr-gold-soft);color:var(--cr-gold);border:1px solid var(--cr-border)}
+:root[data-theme="dark"] .caixa-rural .annual-report-identification{color:var(--cr-ink)}
+:root[data-theme="dark"] .caixa-rural .annual-report-details p>span{color:var(--cr-muted)}
+:root[data-theme="dark"] .caixa-rural .annual-report-generated{border-color:var(--cr-border)}
+:root[data-theme="dark"] .caixa-rural .annual-table,
+:root[data-theme="dark"] .caixa-rural .annual-table th,
+:root[data-theme="dark"] .caixa-rural .annual-table td{border-color:var(--cr-border)}
+:root[data-theme="dark"] .caixa-rural .annual-table thead th{background:var(--cr-gold-soft);color:var(--cr-gold)}
+:root[data-theme="dark"] .caixa-rural .annual-table tbody th{background:transparent;color:var(--cr-muted)}
+:root[data-theme="dark"] .caixa-rural .annual-table tbody td{background:var(--cr-card);color:var(--cr-ink)}
+:root[data-theme="dark"] .caixa-rural .annual-table tbody tr:nth-child(even) td{background:#182230}
+:root[data-theme="dark"] .caixa-rural .annual-table tfoot th,
+:root[data-theme="dark"] .caixa-rural .annual-table tfoot td{background:var(--cr-gold-soft);color:var(--cr-ink)}
+:root[data-theme="dark"] .caixa-rural .annual-report-note{background:transparent;border-top-color:var(--cr-border);color:var(--cr-muted)}
+
 .company-switcher{margin-left:auto;min-width:180px;max-width:320px}.company-switcher label{display:grid;gap:3px;font-size:11px}.company-switcher select{width:100%;padding:7px;border:1px solid var(--border,#cbd5e1);border-radius:8px;background:var(--card,#fff);color:inherit}.company-current{margin-left:auto;font-weight:600}.company-management{padding:22px;margin-bottom:24px}.company-create{display:flex;gap:12px;align-items:end;flex-wrap:wrap;margin:18px 0}.company-create label{display:grid;gap:6px;flex:1;min-width:180px}.company-list{display:flex;flex-wrap:wrap;gap:10px}.company-list>div{display:flex;align-items:center;gap:12px;border:1px solid var(--border,#cbd5e1);border-radius:8px;padding:8px 12px}.company-management p{line-height:1.5}.company-switcher~.today{display:none}@media(max-width:600px){.company-switcher{min-width:120px;max-width:180px}.company-current{font-size:12px}}
 .company-list button{border:1px solid var(--line,#cbd5e1);border-radius:6px;padding:6px 10px;background:transparent;color:inherit;cursor:pointer}.company-list .company-delete{color:#bb3636;border-color:#dfb7b7}.company-list button:disabled{opacity:.5;cursor:wait}
 .registry-card{overflow:hidden}.registry-card .table-wrap{max-height:max(200px,calc(100dvh - 350px));overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable;scrollbar-color:#7f9185 #edf1ee}.registry-card th{position:sticky;top:0;z-index:1;box-shadow:0 1px 0 var(--line)}.registry-card .table-wrap:focus-visible{outline:2px solid var(--green);outline-offset:-2px}.registry-card .table-wrap::-webkit-scrollbar{width:12px;height:12px}.registry-card .table-wrap::-webkit-scrollbar-track{background:#edf1ee}.registry-card .table-wrap::-webkit-scrollbar-thumb{background:#7f9185;border:3px solid #edf1ee;border-radius:999px}.registry-card .search input{max-width:100%}

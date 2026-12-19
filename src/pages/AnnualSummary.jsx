@@ -1,9 +1,33 @@
 import { useEffect, useState } from "react";
-import { Download, Printer, BookOpenCheck } from "lucide-react";
+import { Download, Printer, BookOpenCheck, TrendingUp, TrendingDown, Wallet, BarChart3 } from "lucide-react";
 import { money, maskCpf, maskIe, formatAddress, annualMonths } from "../format";
 import { api } from "../api";
 import { Empty, Loading } from "../components";
 import { LcdprModal } from "./Lcdpr";
+
+// Gráfico de barras agrupadas (receita x despesa) por mês, usado no painel da Caixa Rural.
+function CashChart({ rows }) {
+  const max = Math.max(1, ...rows.map((row) => Math.max(Number(row.revenue || 0), Number(row.expenses || 0))));
+  return (
+    <div className="cr-bars">
+      {rows.map((row, index) => {
+        const revenue = Number(row.revenue || 0);
+        const expenses = Number(row.expenses || 0);
+        return (
+          <div className="cr-bar-group" key={row.month} tabIndex={0}
+            aria-label={`${annualMonths[index]}: receita ${money.format(revenue)}, despesa ${money.format(expenses)}`}>
+            <span className="cr-bar-tip">{annualMonths[index]} · receita {money.format(revenue)} · despesa {money.format(expenses)}</span>
+            <div className="cr-bar-pair">
+              <span className="cr-bar cr-bar-rev" style={{ height: `${(revenue / max) * 100}%` }} />
+              <span className="cr-bar cr-bar-exp" style={{ height: `${(expenses / max) * 100}%` }} />
+            </div>
+            <span className="cr-bar-label">{annualMonths[index]}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
 
 export function AnnualSummary({ data }) {
   const [producer, setProducer] = useState("");
@@ -73,7 +97,7 @@ export function AnnualSummary({ data }) {
   const generatedDate = generatedAt.toLocaleDateString("pt-BR", { weekday: "long", day: "2-digit", month: "long", year: "numeric" });
   const generatedTime = generatedAt.toLocaleTimeString("pt-BR");
 
-  return <>
+  return <div className="caixa-rural">
     <div className="toolbar annual-summary-toolbar">
       <div>
         <p className="eyebrow">LIVRO-CAIXA DO PRODUTOR RURAL</p>
@@ -105,7 +129,31 @@ export function AnnualSummary({ data }) {
         </select>
       </label>
     </div>
-    {producer ? <section className="annual-report">
+    {producer ? <>
+      {rows.length > 0 && !loading && <>
+        <div className="cr-stats">
+          <div className="cr-stat cr-stat-rev">
+            <span className="cr-stat-icon"><TrendingUp /></span>
+            <div><span className="cr-stat-label">Receita bruta</span><strong className="cr-stat-value">{money.format(totals.revenue)}</strong><span className="cr-stat-note">Saídas do ano {year}</span></div>
+          </div>
+          <div className="cr-stat cr-stat-exp">
+            <span className="cr-stat-icon"><TrendingDown /></span>
+            <div><span className="cr-stat-label">Despesas</span><strong className="cr-stat-value">{money.format(totals.expenses)}</strong><span className="cr-stat-note">Custeio e investimento</span></div>
+          </div>
+          <div className="cr-stat cr-stat-bal">
+            <span className="cr-stat-icon"><Wallet /></span>
+            <div><span className="cr-stat-label">Saldo do ano</span><strong className="cr-stat-value">{money.format(totals.revenue - totals.expenses)}</strong><span className="cr-stat-note">Receita − despesa</span></div>
+          </div>
+        </div>
+        <section className="cr-chart">
+          <div className="cr-chart-head">
+            <h3><BarChart3 /> Movimentação por mês</h3>
+            <div className="cr-legend"><span><i className="cr-dot-rev" />Receita</span><span><i className="cr-dot-exp" />Despesa</span></div>
+          </div>
+          <CashChart rows={rows} />
+        </section>
+      </>}
+      <section className="annual-report">
       <div className="annual-report-head">
         <div><span>Receitas e despesas</span><small>Livro-caixa do produtor rural</small></div>
         <span className="annual-report-badge">Brasil</span>
@@ -129,7 +177,7 @@ export function AnnualSummary({ data }) {
         </table>
       </div>}
       <p className="annual-report-note">Os valores consideram as notas classificadas na Conferência: saídas como receitas e entradas como despesas.</p>
-    </section> : <div className="list-card"><Empty text="Selecione um produtor para gerar o resumo anual." /></div>}
+    </section></> : <div className="list-card"><Empty text="Selecione um produtor para gerar o resumo anual." /></div>}
     {showLcdpr && selectedProducer && <LcdprModal producer={selectedProducer} year={year} close={() => setShowLcdpr(false)} />}
-  </>;
+  </div>;
 }
